@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, SpinnerGap, Trash, UploadSimple } from "@phosphor-icons/react";
+import { Check, Trash, UploadSimple } from "@phosphor-icons/react";
 import { useProfile } from "../hooks/useSupabaseData.js";
 
 const FIT_OPTIONS = [
@@ -65,7 +65,7 @@ export function ProfileTab({ userId, onProfileSync }) {
     try {
       const persisted = await updateProfile(draft);
       onProfileSync?.(persisted);
-      setStatus("profile synced to supabase.");
+      setStatus("profile synced to cloud.");
     } catch (saveError) {
       setLocalError(saveError?.message || "could not save profile.");
     }
@@ -73,10 +73,26 @@ export function ProfileTab({ userId, onProfileSync }) {
 
   if (loading) {
     return (
-      <section className="panel-card" aria-label="user profile">
-        <p className="scanner-panel__loading">
-          <SpinnerGap size={14} className="scanner-spinner" aria-hidden="true" /> loading profile from cloud...
-        </p>
+      <section
+        aria-label="user profile"
+        aria-busy="true"
+        className="rounded-sm bg-surface border border-border p-4 space-y-4"
+      >
+        <div className="space-y-2">
+          <div className="h-4 w-32 rounded-sm bg-surface-subtle animate-pulse" />
+          <div className="h-3 w-52 rounded-sm bg-surface-subtle animate-pulse" />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="h-10 rounded-sm bg-surface-subtle animate-pulse" />
+          <div className="h-10 rounded-sm bg-surface-subtle animate-pulse" />
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="h-9 rounded-sm bg-surface-subtle animate-pulse" />
+          <div className="h-9 rounded-sm bg-surface-subtle animate-pulse" />
+          <div className="h-9 rounded-sm bg-surface-subtle animate-pulse" />
+        </div>
+        <div className="aspect-[3/4] max-h-48 w-full rounded-sm bg-surface-subtle animate-pulse" />
+        <p className="sr-only">loading biometric profile</p>
       </section>
     );
   }
@@ -84,18 +100,21 @@ export function ProfileTab({ userId, onProfileSync }) {
   const displayError = localError || profileError;
 
   return (
-    <section className="panel-card" aria-label="user profile">
-      <div className="panel-card__header">
-        <h2 className="panel-card__title">biometric profile</h2>
-        <p className="panel-card__subtitle">
-          synced to supabase profiles (height, weight, base avatar) and injected into sizing and virtual try-on calls.
+    <section
+      aria-label="user profile"
+      className="rounded-sm bg-surface border border-border p-4 space-y-5"
+    >
+      <header className="space-y-1 border-b border-border pb-3">
+        <h2 className="text-sm font-bold tracking-tight text-foreground">biometric profile</h2>
+        <p className="text-xs leading-relaxed text-muted">
+          synced to cloud and used for claude sizing and virtual try-ons.
         </p>
-      </div>
+      </header>
 
-      <form className="profile-form" onSubmit={handleSubmit}>
-        <div className="profile-metrics-grid">
-          <label className="profile-field">
-            <span>height (cm)</span>
+      <form className="space-y-4" onSubmit={handleSubmit}>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-muted">height (cm)</span>
             <input
               type="number"
               inputMode="decimal"
@@ -104,11 +123,12 @@ export function ProfileTab({ userId, onProfileSync }) {
               placeholder="178"
               value={draft.heightCm}
               onChange={(event) => setDraft((current) => ({ ...current, heightCm: event.target.value }))}
+              className="font-mono w-full rounded-sm bg-surface-subtle border border-border px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:border-foreground"
             />
           </label>
 
-          <label className="profile-field">
-            <span>weight (kg)</span>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-muted">weight (kg)</span>
             <input
               type="number"
               inputMode="decimal"
@@ -117,36 +137,48 @@ export function ProfileTab({ userId, onProfileSync }) {
               placeholder="72"
               value={draft.weightKg}
               onChange={(event) => setDraft((current) => ({ ...current, weightKg: event.target.value }))}
+              className="font-mono w-full rounded-sm bg-surface-subtle border border-border px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:border-foreground"
             />
           </label>
         </div>
 
-        <fieldset className="profile-fieldset">
-          <legend>fit preference</legend>
-          <div className="fit-options">
-            {FIT_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={`fit-option${draft.fitPreference === option.id ? " is-active" : ""}`}
-                aria-pressed={draft.fitPreference === option.id}
-                onClick={() => setDraft((current) => ({ ...current, fitPreference: option.id }))}
-              >
-                {option.label}
-              </button>
-            ))}
+        <fieldset className="space-y-2 border-0 p-0 m-0">
+          <legend className="text-[11px] font-medium text-muted">fit preference</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {FIT_OPTIONS.map((option) => {
+              const active = draft.fitPreference === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setDraft((current) => ({ ...current, fitPreference: option.id }))}
+                  className={`rounded-sm px-3 py-2 text-xs font-semibold border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer ${
+                    active
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-surface-subtle text-muted border-border hover:text-foreground hover:bg-surface-elevated"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
         </fieldset>
 
-        <div className="profile-field">
-          <span>base avatar photo (url or local upload)</span>
-          <input
-            type="text"
-            placeholder="https://example.com/my-photo.jpg"
-            value={draft.referenceImage.startsWith("data:") ? "" : draft.referenceImage}
-            onChange={(event) => setDraft((current) => ({ ...current, referenceImage: event.target.value }))}
-          />
-          <div className="profile-upload-row">
+        <div className="space-y-2.5">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-muted">base avatar photo (url or local upload)</span>
+            <input
+              type="text"
+              placeholder="https://example.com/my-photo.jpg"
+              value={draft.referenceImage.startsWith("data:") ? "" : draft.referenceImage}
+              onChange={(event) => setDraft((current) => ({ ...current, referenceImage: event.target.value }))}
+              className="w-full rounded-sm bg-surface-subtle border border-border px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:border-foreground"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -156,35 +188,54 @@ export function ProfileTab({ userId, onProfileSync }) {
             />
             <button
               type="button"
-              className="secondary-action-button"
               onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-sm bg-surface-subtle border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
             >
-              <UploadSimple size={14} aria-hidden="true" /> upload local photo
+              <UploadSimple size={14} aria-hidden="true" /> upload photo
             </button>
             {draft.referenceImage && (
               <button
                 type="button"
-                className="ghost-action-button"
                 onClick={() => setDraft((current) => ({ ...current, referenceImage: "" }))}
+                className="inline-flex items-center gap-1 rounded-sm bg-surface-subtle border border-border px-3 py-1.5 text-xs text-muted transition-colors duration-150 hover:text-destructive hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
               >
-                <Trash size={14} aria-hidden="true" /> clear
+                <Trash size={13} aria-hidden="true" /> clear
               </button>
             )}
           </div>
+
           {draft.referenceImage && (
-            <figure className="profile-photo-preview">
-              <img src={draft.referenceImage} alt="user base avatar preview" />
-              <figcaption>
+            <figure className="pt-1 space-y-1.5">
+              <div className="overflow-hidden rounded-sm bg-surface-subtle border border-border">
+                <img
+                  src={draft.referenceImage}
+                  alt="user base avatar preview"
+                  className="w-full max-h-56 object-contain"
+                />
+              </div>
+              <figcaption className="font-mono text-[10px] text-muted">
                 {draft.referenceImage.startsWith("data:") ? "local photo (base64)" : "remote image url"}
               </figcaption>
             </figure>
           )}
         </div>
 
-        {displayError && <p className="page-scanner__error" role="alert">{displayError}</p>}
-        {status && <p className="profile-status" role="status">{status}</p>}
+        {displayError && (
+          <p className="font-mono text-xs text-destructive" role="alert">
+            {displayError}
+          </p>
+        )}
+        {status && (
+          <p className="font-mono text-xs text-success" role="status">
+            {status}
+          </p>
+        )}
 
-        <button type="submit" className="scan-page-button profile-save-button" disabled={saving}>
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-sm bg-primary text-primary-foreground border border-primary px-4 py-2.5 text-xs font-semibold transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground hover:border-border disabled:bg-surface-subtle disabled:text-muted disabled:border-border disabled:cursor-wait focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
+        >
           <Check size={14} weight="bold" aria-hidden="true" />
           {saving ? "saving..." : "save profile"}
         </button>

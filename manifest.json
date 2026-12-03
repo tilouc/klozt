@@ -1,8 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Klozt",
+  "name": "klozt",
+  "short_name": "klozt",
   "version": "1.0.0",
-  "description": "A local-first AI clothing gallery powered by OpenAI.",
+  "description": "klozt - ai virtual try-on and sizing chrome extension.",
+  "icons": {
+    "16": "icon.png",
+    "32": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
   "permissions": [
     "sidePanel",
     "activeTab",
@@ -14,7 +21,13 @@
     "<all_urls>"
   ],
   "action": {
-    "default_title": "Open Klozt"
+    "default_title": "open klozt",
+    "default_icon": {
+      "16": "icon.png",
+      "32": "icon.png",
+      "48": "icon.png",
+      "128": "icon.png"
+    }
   },
   "side_panel": {
     "default_path": "index.html"

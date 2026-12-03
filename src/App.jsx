@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BookmarkSimple, Check, Crop, SpinnerGap } from "@phosphor-icons/react";
+import { BookmarkSimple, Check, Crop, Scan } from "@phosphor-icons/react";
 import { AuthGate } from "./components/AuthGate.jsx";
 import { DressingRoomTab } from "./components/DressingRoomTab.jsx";
 import { ProfileTab } from "./components/ProfileTab.jsx";
-import { VaultTab } from "./components/VaultTab.jsx";
+import { VaultView } from "./components/VaultView.jsx";
 import { useProfile, useVault } from "./hooks/useSupabaseData.js";
 import { fetchUserProfile } from "./lib/supabase.js";
 import { analyzeSizeGuideImage, analyzeSizing } from "./services/anthropic.js";
@@ -131,7 +131,7 @@ function KloztWorkspace({ userId }) {
     try {
       localStorage.setItem("klozt-autofill", String(nextValue));
     } catch {
-      // Ignore local preference write failure
+      // ignore local preference write failure
     }
   };
 
@@ -251,7 +251,7 @@ function KloztWorkspace({ userId }) {
     } finally {
       setScanning(false);
     }
-  }, [userId]);
+  }, [setUserProfile, userId]);
 
   useEffect(() => {
     if (profileLoading || !autofillEnabled) return undefined;
@@ -375,7 +375,7 @@ function KloztWorkspace({ userId }) {
     return () => {
       chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
     };
-  }, [userId]);
+  }, [setUserProfile, userId]);
 
   const handleApplyGarmentLayer = useCallback(async ({ imageUrl, title, description, source = "vault" }) => {
     if (!imageUrl) {
@@ -483,41 +483,57 @@ function KloztWorkspace({ userId }) {
   );
 
   return (
-    <div className="sidepanel-shell">
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
       <canvas ref={cropCanvasRef} hidden />
-      <header className="sidepanel-header">
-        <div className="sidepanel-brand">
-          <h1 className="sidepanel-title">klozt</h1>
-          <span className="session-pill" title={`user ${userId}`}>cloud synced</span>
-        </div>
-        <nav className="sidepanel-tabs" aria-label="klozt views">
-          {TABS.map((tab) => (
+
+      <nav
+        aria-label="klozt views"
+        className="sticky top-0 z-20 grid grid-cols-4 divide-x divide-border border-b border-border bg-surface-subtle"
+      >
+        {TABS.map((tab) => {
+          const active = activeTab === tab.id;
+          const count = tab.id === "room"
+            ? appliedLayers.length
+            : tab.id === "vault"
+              ? vaultCount
+              : 0;
+          return (
             <button
               key={tab.id}
               type="button"
-              className={`sidepanel-tab${activeTab === tab.id ? " is-active" : ""}`}
-              aria-current={activeTab === tab.id ? "page" : undefined}
+              aria-current={active ? "page" : undefined}
               onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-none py-2.5 px-2 font-sans text-xs font-semibold tracking-tight transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground cursor-pointer ${
+                active
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-surface-subtle text-muted hover:text-foreground hover:bg-surface"
+              }`}
             >
               <span>{tab.label}</span>
-              {tab.id === "room" && appliedLayers.length > 0 && (
-                <span className="sidepanel-tab__count">{appliedLayers.length}</span>
-              )}
-              {tab.id === "vault" && vaultCount > 0 && (
-                <span className="sidepanel-tab__count">{vaultCount}</span>
+              {count > 0 && (
+                <span
+                  className={`font-mono text-[10px] font-bold leading-none ${
+                    active ? "text-primary-foreground" : "text-foreground"
+                  }`}
+                >
+                  {count}
+                </span>
               )}
             </button>
-          ))}
-        </nav>
-      </header>
+          );
+        })}
+      </nav>
 
-      <main className="sidepanel-content">
+      <main className={activeTab === "vault" ? "flex-1" : "flex-1 p-4 space-y-4"}>
         {activeTab === "scanner" && (
-          <section className="panel-card" aria-label="page scanner">
-            <div className="profile-banner">
-              <div className="profile-banner__copy">
-                <span className="profile-banner__label">active profile</span>
-                <p className="profile-banner__value">
+          <section
+            aria-label="page scanner"
+            className="rounded-sm bg-surface border border-border p-4 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3 rounded-sm bg-surface-subtle border border-border px-3 py-2.5">
+              <div className="min-w-0">
+                <span className="font-mono block text-[10px] text-muted">active profile</span>
+                <p className="font-mono truncate text-[11px] text-foreground mt-0.5">
                   {profileLoading
                     ? "loading cloud profile..."
                     : `${profileSummary || "no metrics saved"}${hasReferencePhoto ? " · photo set" : " · no photo"}`}
@@ -525,160 +541,225 @@ function KloztWorkspace({ userId }) {
               </div>
               <button
                 type="button"
-                className="ghost-action-button"
                 onClick={() => setActiveTab("profile")}
+                className="shrink-0 rounded-sm bg-surface border border-border px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors duration-150 hover:bg-primary hover:text-primary-foreground hover:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
               >
                 {hasReferencePhoto ? "edit" : "set up"}
               </button>
             </div>
 
-            <div className="page-scanner__settings">
-              <label className="autofill-toggle">
+            <div className="space-y-3">
+              <label className="inline-flex items-center gap-2 text-xs text-muted hover:text-foreground transition-colors cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={autofillEnabled}
                   onChange={toggleAutofill}
+                  className="h-3.5 w-3.5 accent-primary cursor-pointer"
                 />
-                <span>enable autofill mode</span>
+                <span>autofill on page load</span>
               </label>
-              <div className="scanner-action-row">
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  className="scan-page-button"
                   onClick={scanCurrentPage}
                   disabled={scanning}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-sm bg-primary text-primary-foreground border border-primary px-3 py-2.5 text-xs font-semibold transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground hover:border-border disabled:bg-surface-subtle disabled:text-muted disabled:border-border disabled:cursor-wait focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
                 >
-                  {scanning ? "scanning..." : "scan current page"}
+                  <Scan size={14} aria-hidden="true" />
+                  {scanning ? "scanning..." : "scan page"}
                 </button>
                 <button
                   type="button"
-                  className={`secondary-action-button capture-guide-button${capturingGuide ? " is-active" : ""}`}
                   onClick={startSizeGuideCapture}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-sm border px-3 py-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer ${
+                    capturingGuide
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-surface-subtle text-foreground border-border hover:bg-surface-elevated"
+                  }`}
                 >
                   <Crop size={14} aria-hidden="true" />
-                  {capturingGuide ? "cancel capture" : "capture size guide"}
+                  {capturingGuide ? "cancel crop" : "size guide"}
                 </button>
               </div>
             </div>
 
             {capturingGuide && (
-              <p className="capture-hint" role="status">
+              <p
+                role="status"
+                className="font-mono rounded-sm border border-dashed border-border bg-surface-subtle px-3 py-2 text-[11px] text-foreground"
+              >
                 drag a box around the size guide on the page (press esc to cancel).
               </p>
             )}
-            {scanError && <p className="page-scanner__error" role="alert">{scanError}</p>}
-            {captureError && <p className="page-scanner__error" role="alert">{captureError}</p>}
-
-            {!showResultsSection && !scanError && !captureError && (
-              <p className="panel-empty">
-                open any product page and click <strong>scan current page</strong> or <strong>capture size guide</strong> to get sizing advice and a virtual try-on.
+            {scanError && (
+              <p className="font-mono text-xs text-destructive" role="alert">
+                {scanError}
+              </p>
+            )}
+            {captureError && (
+              <p className="font-mono text-xs text-destructive" role="alert">
+                {captureError}
               </p>
             )}
 
+            {!showResultsSection && !scanError && !captureError && (
+              <div className="rounded-sm bg-surface-subtle border border-border p-4 space-y-1.5">
+                <p className="text-xs font-bold tracking-tight text-foreground">
+                  try anything on before you buy
+                </p>
+                <p className="text-xs leading-relaxed text-muted">
+                  open any item on zara, stockx, vinted, or your favorite store, then hit{" "}
+                  <span className="text-foreground font-semibold">scan page</span> or crop a{" "}
+                  <span className="text-foreground font-semibold">size guide</span>.
+                </p>
+              </div>
+            )}
+
             {scrapedData && (
-              <article className="scraped-preview">
+              <article className="flex items-start gap-3 pt-4 border-t border-border">
                 {scrapedData.imageUrl && (
                   <img
-                    className="scraped-preview__image"
                     src={scrapedData.imageUrl}
                     alt={scrapedData.title || "scraped product"}
+                    className="w-16 h-20 rounded-sm object-cover shrink-0 border border-border bg-surface-subtle"
                   />
                 )}
-                <div className="scraped-preview__body">
+                <div className="min-w-0 flex-1 space-y-1">
                   {scrapedData.source && (
-                    <span className="profile-banner__label">{scrapedData.source}</span>
+                    <span className="font-mono block text-[10px] text-muted">
+                      {scrapedData.source}
+                    </span>
                   )}
-                  <h2 className="scraped-preview__title">{scrapedData.title || "untitled page"}</h2>
+                  <h2 className="text-xs font-semibold leading-snug text-foreground line-clamp-2">
+                    {scrapedData.title || "untitled page"}
+                  </h2>
                   {scrapedData.description && (
-                    <p className="scraped-preview__description">{scrapedData.description}</p>
+                    <p className="text-[11px] leading-relaxed text-muted line-clamp-2">
+                      {scrapedData.description}
+                    </p>
                   )}
                 </div>
               </article>
             )}
 
             {showResultsSection && (
-              <div className="scanner-results">
-                <section className="scanner-panel" aria-label="sizing analysis">
-                  <div className="scanner-panel__top">
-                    <h3 className="scanner-panel__heading">sizing recommendation</h3>
-                    <div className="scanner-panel__badges">
+              <div className="pt-4 border-t border-border space-y-4">
+                <section aria-label="sizing analysis" className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-mono text-[10px] text-muted">sizing recommendation</h3>
+                    <div className="inline-flex items-center gap-1.5">
                       {!sizingLoading && sizingResult?.cached && (
-                        <span className="cache-badge">cached</span>
+                        <span className="font-mono rounded-sm bg-surface-subtle border border-border px-2 py-0.5 text-[10px] text-muted">
+                          cached
+                        </span>
                       )}
                       {!sizingLoading && sizingResult?.recommendedSize && (
-                        <span className="size-badge">{sizingResult.recommendedSize}</span>
+                        <span className="font-mono rounded-sm bg-primary text-primary-foreground px-2 py-0.5 text-[11px] font-bold">
+                          {sizingResult.recommendedSize}
+                        </span>
                       )}
                     </div>
                   </div>
+
                   {sizeGuideImage && (
-                    <figure className="size-guide-preview">
-                      <img
-                        className="size-guide-preview__image"
-                        src={sizeGuideImage}
-                        alt="captured size guide crop"
-                      />
-                      <figcaption className="size-guide-preview__caption">
-                        captured size guide
-                      </figcaption>
+                    <figure className="space-y-1">
+                      <div className="overflow-hidden rounded-sm bg-surface-subtle border border-border">
+                        <img
+                          src={sizeGuideImage}
+                          alt="captured size guide crop"
+                          className="w-full max-h-40 object-contain"
+                        />
+                      </div>
+                      <figcaption className="font-mono text-[10px] text-muted">captured size guide</figcaption>
                     </figure>
                   )}
+
                   {sizingLoading && (
-                    <p className="scanner-panel__loading">
-                      <SpinnerGap size={14} className="scanner-spinner" aria-hidden="true" /> analyzing sizing...
+                    <div className="space-y-2" aria-busy="true">
+                      <div className="h-3 w-full rounded-sm bg-surface-subtle animate-pulse" />
+                      <div className="h-3 w-3/4 rounded-sm bg-surface-subtle animate-pulse" />
+                      <p className="sr-only">analyzing sizing</p>
+                    </div>
+                  )}
+                  {sizingError && (
+                    <p className="font-mono text-xs text-destructive" role="alert">
+                      {sizingError}
                     </p>
                   )}
-                  {sizingError && <p className="page-scanner__error" role="alert">{sizingError}</p>}
                   {!sizingLoading && sizingResult && (
-                    <p className="scanner-panel__copy">{sizingResult.summary}</p>
+                    <p className="text-xs leading-relaxed text-foreground">
+                      {sizingResult.summary}
+                    </p>
                   )}
                 </section>
 
                 {scrapedData && (
-                  <section className="scanner-panel" aria-label="virtual try-on">
-                    <div className="scanner-panel__top">
-                      <h3 className="scanner-panel__heading">virtual try-on</h3>
+                  <section aria-label="virtual try-on" className="pt-4 border-t border-border space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-mono text-[10px] text-muted">virtual try-on</h3>
                       {!tryOnLoading && tryOnImageUrl && tryOnCached && (
-                        <span className="cache-badge">cached</span>
+                        <span className="font-mono rounded-sm bg-surface-subtle border border-border px-2 py-0.5 text-[10px] text-muted">
+                          cached
+                        </span>
                       )}
                     </div>
+
                     {tryOnLoading && (
-                      <p className="scanner-panel__loading">
-                        <SpinnerGap size={14} className="scanner-spinner" aria-hidden="true" /> generating try-on image (5–10s)...
-                      </p>
+                      <div
+                        aria-busy="true"
+                        aria-live="polite"
+                        className="aspect-[3/4] max-h-80 w-full rounded-sm bg-surface-subtle border border-border flex flex-col items-center justify-center gap-2.5"
+                      >
+                        <div className="w-16 h-1 bg-surface overflow-hidden">
+                          <div className="h-full w-1/2 bg-primary animate-pulse" />
+                        </div>
+                        <span className="font-mono text-[11px] text-muted">generating try-on (5–10s)...</span>
+                      </div>
                     )}
+
                     {tryOnError && (
-                      <div className="scanner-panel__error-block">
-                        <p className="page-scanner__error" role="alert">{tryOnError}</p>
+                      <div className="rounded-sm bg-surface-subtle border border-border p-3.5 space-y-2.5">
+                        <p className="font-mono text-xs text-destructive" role="alert">
+                          {tryOnError}
+                        </p>
                         {!hasReferencePhoto && (
                           <button
                             type="button"
-                            className="secondary-action-button"
                             onClick={() => setActiveTab("profile")}
+                            className="inline-flex items-center justify-center rounded-sm bg-primary text-primary-foreground border border-primary px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
                           >
                             open profile tab
                           </button>
                         )}
                       </div>
                     )}
+
                     {!tryOnLoading && tryOnImageUrl && (
-                      <figure className="tryon-result">
-                        <img
-                          className="tryon-result__image"
-                          src={tryOnImageUrl}
-                          alt={`virtual try-on for ${scrapedData.title || "garment"}`}
-                        />
+                      <figure>
+                        <div className="overflow-hidden rounded-sm bg-surface-subtle border border-border">
+                          <img
+                            src={tryOnImageUrl}
+                            alt={`virtual try-on for ${scrapedData.title || "garment"}`}
+                            className="w-full max-h-96 object-contain"
+                          />
+                        </div>
                       </figure>
                     )}
                   </section>
                 )}
 
                 {canSaveToVault && (
-                  <div className="save-vault-row">
+                  <div className="flex items-center gap-2 pt-2">
                     <button
                       type="button"
-                      className={`scan-page-button save-vault-button${savedCurrentScan ? " is-saved" : ""}`}
                       onClick={handleSaveToVault}
                       disabled={savingToVault || savedCurrentScan}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-sm border px-4 py-2.5 text-xs font-semibold transition-colors duration-150 disabled:cursor-default focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer ${
+                        savedCurrentScan
+                          ? "bg-surface-subtle text-muted border-border"
+                          : "bg-primary text-primary-foreground border-primary hover:bg-surface-elevated hover:text-foreground hover:border-border"
+                      }`}
                     >
                       {savedCurrentScan ? (
                         <>
@@ -694,8 +775,8 @@ function KloztWorkspace({ userId }) {
                     {savedCurrentScan && (
                       <button
                         type="button"
-                        className="secondary-action-button"
                         onClick={() => setActiveTab("vault")}
+                        className="rounded-sm bg-surface-subtle border border-border px-4 py-2.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
                       >
                         view vault
                       </button>
@@ -703,7 +784,11 @@ function KloztWorkspace({ userId }) {
                   </div>
                 )}
 
-                {vaultError && <p className="page-scanner__error" role="alert">{vaultError}</p>}
+                {vaultError && (
+                  <p className="font-mono text-xs text-destructive" role="alert">
+                    {vaultError}
+                  </p>
+                )}
               </div>
             )}
           </section>
@@ -729,7 +814,7 @@ function KloztWorkspace({ userId }) {
         )}
 
         {activeTab === "vault" && (
-          <VaultTab
+          <VaultView
             userId={userId}
             onOpenScanner={() => setActiveTab("scanner")}
             onLayerItem={handleLayerVaultItem}
