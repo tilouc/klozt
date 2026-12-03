@@ -9,6 +9,7 @@ createRoot(document.getElementById("root")).render(
   </React.StrictMode>,
 );
 
-if ("serviceWorker" in navigator && import.meta.env.PROD) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js"));
-}
+// Disabled for Chrome Extension (MV3 uses the manifest background service worker instead)
+// if ("serviceWorker" in navigator && import.meta.env.PROD) {
+//   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js"));
+// }
