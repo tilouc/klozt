@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_PROFILE,
   deleteVaultItem,
@@ -7,6 +7,7 @@ import {
   fetchVaultItems,
   insertVaultItem,
   isSupabaseConfigured,
+  promoteVaultSuggestion,
   saveUserProfile,
   supabase,
 } from "../lib/supabase.js";
@@ -88,7 +89,7 @@ export function useProfile(userId) {
     setError("");
     try {
       const loaded = await fetchUserProfile(userId);
-      setProfile((current) => ({ ...loaded, fitPreference: current.fitPreference || loaded.fitPreference }));
+      setProfile(loaded);
       return loaded;
     } catch (fetchError) {
       setError(fetchError?.message || "could not load profile from supabase.");
@@ -213,12 +214,26 @@ export function useVault(userId) {
     setItems((current) => current.filter((item) => item.id !== itemId));
   }, [userId]);
 
+  const promoteSuggestion = useCallback(async (itemId) => {
+    if (!userId) throw new Error("no active user session.");
+    await promoteVaultSuggestion(userId, itemId);
+    setItems((current) =>
+      current.map((item) => (item.id === itemId ? { ...item, isSuggestion: false } : item)),
+    );
+  }, [userId]);
+
+  const stylistPicks = useMemo(() => items.filter((item) => item.isSuggestion), [items]);
+  const savedItems = useMemo(() => items.filter((item) => !item.isSuggestion), [items]);
+
   return {
     items,
+    savedItems,
+    stylistPicks,
     loading,
     error,
     refresh,
     addItem,
     removeItem,
+    promoteSuggestion,
   };
 }

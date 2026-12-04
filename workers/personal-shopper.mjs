@@ -26,7 +26,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 const VTON_MODEL = "fal-ai/idm-vton";
-const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514";
+const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6";
 
 function env(name, fallback = "") {
   if (typeof Deno !== "undefined" && Deno.env?.get) {
@@ -164,6 +164,7 @@ export const generateTryOn = tool(
 const SuggestionSchema = z.object({
   title: z.string().describe("name of the recommended garment"),
   product_url: z.string().url().describe("direct product page url from search_fashion"),
+  garment_image_url: z.string().url().describe("clean isolated garment image url from search_fashion"),
   tryon_image_url: z.string().url().describe("generated try-on image url returned by generate_try_on"),
   size: z.string().describe("recommended size for the user's height and weight, e.g. 'm', 'l', '32'"),
   styling_note: z.string().describe("one concise lowercase sentence explaining why this piece completes the user's vault"),
@@ -223,22 +224,26 @@ function extractSuggestion(agentResult) {
 export async function runPersonalShopperForUser(userId) {
   const supabase = createSupabaseAdminClient();
 
-  const [
-    { data: profile, error: profileError },
-    { data: vaultItems, error: vaultError },
-  ] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("id, user_id, height, weight, base_avatar_url")
-      .eq("user_id", userId)
-      .maybeSingle(),
-    supabase
-      .from("vault_items")
-      .select("id, user_id, title, product_url, tryon_image_url, size")
-      .eq("user_id", userId)
-      .order("id", { ascending: false })
-      .limit(20),
-  ]);
+  const profileQueryExt = await supabase
+    .from("profiles")
+    .select("id, user_id, height, weight, shoe_size_eu, base_avatar_url")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  const { data: profile, error: profileError } = profileQueryExt.error
+    ? await supabase
+        .from("profiles")
+        .select("id, user_id, height, weight, base_avatar_url")
+        .eq("user_id", userId)
+        .maybeSingle()
+    : profileQueryExt;
+
+  const { data: vaultItems, error: vaultError } = await supabase
+    .from("vault_items")
+    .select("id, user_id, title, product_url, tryon_image_url, size")
+    .eq("user_id", userId)
+    .order("id", { ascending: false })
+    .limit(20);
 
   if (profileError) throw new Error(`failed to load profile: ${profileError.message}`);
   if (vaultError) throw new Error(`failed to load vault items: ${vaultError.message}`);
@@ -256,6 +261,7 @@ export async function runPersonalShopperForUser(userId) {
     `- user_id: ${userId}`,
     `- height_cm: ${profile.height ?? "not provided"}`,
     `- weight_kg: ${profile.weight ?? "not provided"}`,
+    ...(profile.shoe_size_eu ? [`- shoe_size_eu: ${profile.shoe_size_eu}`] : []),
     `- base_avatar_url: ${profile.base_avatar_url}`,
     "",
     "existing vault_items:",
@@ -270,18 +276,35 @@ export async function runPersonalShopperForUser(userId) {
 
   const suggestion = extractSuggestion(agentResult);
 
-  const { data: inserted, error: insertError } = await supabase
+  const extInsert = await supabase
     .from("vault_items")
     .insert({
       user_id: userId,
       title: suggestion.title.toLowerCase(),
       product_url: suggestion.product_url,
+      garment_image_url: suggestion.garment_image_url,
       tryon_image_url: suggestion.tryon_image_url,
       size: suggestion.size.toLowerCase(),
+      styling_note: suggestion.styling_note.toLowerCase(),
       is_suggestion: true,
     })
-    .select("id, user_id, title, product_url, tryon_image_url, size, is_suggestion")
+    .select("id, user_id, title, product_url, garment_image_url, tryon_image_url, size, styling_note, is_suggestion")
     .single();
+
+  const { data: inserted, error: insertError } = extInsert.error
+    ? await supabase
+        .from("vault_items")
+        .insert({
+          user_id: userId,
+          title: suggestion.title.toLowerCase(),
+          product_url: suggestion.product_url,
+          tryon_image_url: suggestion.tryon_image_url,
+          size: suggestion.size.toLowerCase(),
+          is_suggestion: true,
+        })
+        .select("id, user_id, title, product_url, tryon_image_url, size, is_suggestion")
+        .single()
+    : extInsert;
 
   if (insertError) {
     throw new Error(`failed to insert suggestion into vault_items: ${insertError.message}`);

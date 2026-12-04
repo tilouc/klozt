@@ -1,30 +1,69 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BookmarkSimple, Check, Crop, Scan } from "@phosphor-icons/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowCounterClockwise,
+  CaretDown,
+  CaretUp,
+  Check,
+  CoatHanger,
+  Crosshair,
+  GearSix,
+  MagnifyingGlass,
+  Plus,
+  Ruler,
+  Scan,
+  Sparkle,
+  UserPlus,
+  X,
+} from "@phosphor-icons/react";
 import { AuthGate } from "./components/AuthGate.jsx";
 import { DressingRoomTab } from "./components/DressingRoomTab.jsx";
-import { ProfileTab } from "./components/ProfileTab.jsx";
-import { VaultView } from "./components/VaultView.jsx";
+import { HuntTab } from "./components/HuntTab.jsx";
+import { SettingsTab } from "./components/SettingsTab.jsx";
 import { useProfile, useVault } from "./hooks/useSupabaseData.js";
+import {
+  loadSettings,
+  matchesShortcutEvent,
+  persistSettings,
+  t,
+} from "./lib/settings.js";
+import { normalizeSizeToken } from "./lib/spatial.js";
 import { fetchUserProfile } from "./lib/supabase.js";
 import { analyzeSizeGuideImage, analyzeSizing } from "./services/anthropic.js";
 import { generateTryOn } from "./services/fal.js";
 
 const TABS = [
-  { id: "scanner", label: "scanner" },
-  { id: "room", label: "room" },
-  { id: "vault", label: "vault" },
-  { id: "profile", label: "profile" },
+  { id: "scanner", labelKey: "nav.scan", icon: Scan },
+  { id: "room", labelKey: "nav.klozt", icon: CoatHanger },
+  { id: "hunt", labelKey: "nav.search", icon: MagnifyingGlass },
+  { id: "settings", labelKey: "nav.settings", icon: GearSix },
 ];
 
+let latestScanTriggerId = 0;
 let latestScanRequestId = 0;
 let latestLayerRequestId = 0;
 
-function formatProfileSummary(profile) {
-  const parts = [];
-  if (profile.heightCm) parts.push(`${profile.heightCm} cm`);
-  if (profile.weightKg) parts.push(`${profile.weightKg} kg`);
-  if (profile.fitPreference) parts.push(`${profile.fitPreference} fit`);
-  return parts.join(" · ");
+function extractSizeSystem(text) {
+  const m = String(text || "").trim().toLowerCase().match(/\b(us|uk|eu|fr|it|jp|cm)\b/);
+  return m ? m[1] : "";
+}
+
+function cellMatchesRecommendedSize(cell, recommendedSize, columnHeader = "") {
+  if (!cell || !recommendedSize) return false;
+  const rawCell = String(cell).trim().toLowerCase();
+  const rawTarget = String(recommendedSize).trim().toLowerCase();
+  if (rawCell === rawTarget) return true;
+
+  const targetSys = extractSizeSystem(rawTarget);
+  const cellSys = extractSizeSystem(rawCell) || extractSizeSystem(columnHeader);
+  if (targetSys && cellSys && targetSys !== cellSys) return false;
+
+  const targetNorm = normalizeSizeToken(rawTarget);
+  const cellNorm = normalizeSizeToken(rawCell);
+  if (targetNorm && cellNorm && targetNorm === cellNorm) return true;
+
+  const numTarget = rawTarget.replace(/^(?:eu|us|uk|fr|it|jp|cm)\s*/i, "");
+  const numCell = rawCell.replace(/^(?:eu|us|uk|fr|it|jp|cm)\s*/i, "");
+  return Boolean(numTarget && /^\d{1,2}(?:[.,]5)?$/.test(numTarget) && numCell === numTarget);
 }
 
 function cropScreenshot(canvas, screenshotDataUrl, rect) {
@@ -56,6 +95,71 @@ function cropScreenshot(canvas, screenshotDataUrl, rect) {
   });
 }
 
+const INTERNAL_URL_RE = /^(chrome|chrome-extension|chrome-untrusted|devtools|edge|about|view-source):/i;
+const EXTENSION_SELF_URL_RE = /^(chrome-extension|devtools):/i;
+
+function isRestrictedPageUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  if (INTERNAL_URL_RE.test(url)) return true;
+  if (
+    url.startsWith("https://chromewebstore.google.com/")
+    || url.startsWith("https://chrome.google.com/webstore")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function queryActiveTab() {
+  if (typeof chrome === "undefined" || !chrome.tabs?.query) {
+    throw new Error("chrome extension tabs api is unavailable in this environment.");
+  }
+
+  let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+  // if klozt itself (opened as a tab/window) or devtools is focused, look for the
+  // active webpage in the last focused or normal browser window instead.
+  if (!tab?.id || EXTENSION_SELF_URL_RE.test(tab.url || "")) {
+    const [lastFocused] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (lastFocused?.id && !EXTENSION_SELF_URL_RE.test(lastFocused.url || "")) {
+      tab = lastFocused;
+    } else {
+      const normalTabs = await chrome.tabs.query({ active: true, windowType: "normal" });
+      const webTab = normalTabs.find((candidate) => {
+        const u = candidate.pendingUrl || candidate.url || "";
+        return /^https?:\/\//i.test(u) && !isRestrictedPageUrl(u);
+      });
+      if (webTab) tab = webTab;
+    }
+  }
+
+  if (!tab?.id) throw new Error("no active tab found.");
+  const effectiveUrl = tab.pendingUrl || tab.url || "";
+  if (isRestrictedPageUrl(effectiveUrl)) {
+    const err = new Error("open a store webpage first — browser internal pages cannot be scanned.");
+    err.isInternalPage = true;
+    throw err;
+  }
+  return tab;
+}
+
+async function sendToActiveTab(message) {
+  const tab = await queryActiveTab();
+  try {
+    return { tab, response: await chrome.tabs.sendMessage(tab.id, message) };
+  } catch (err) {
+    if (!err?.message?.includes("Receiving end does not exist")) throw err;
+    // transparently inject content script via background worker so users never have to refresh tabs.
+    const ensured = await chrome.runtime
+      .sendMessage({ action: "ensure_content", tabId: tab.id })
+      .catch(() => ({ ok: false }));
+    if (!ensured?.ok) {
+      throw new Error("could not connect to this tab. refresh the page and try again.");
+    }
+    return { tab, response: await chrome.tabs.sendMessage(tab.id, message) };
+  }
+}
+
 function KloztWorkspace({ userId }) {
   const [activeTab, setActiveTab] = useState("scanner");
   const {
@@ -65,19 +169,18 @@ function KloztWorkspace({ userId }) {
   } = useProfile(userId);
   const {
     items: vaultItems,
+    savedItems,
+    stylistPicks,
     loading: vaultLoading,
+    error: vaultLoadError,
     addItem: addVaultItem,
+    removeItem: removeVaultItem,
   } = useVault(userId);
-  const [vaultCount, setVaultCount] = useState(0);
 
   const [appliedLayers, setAppliedLayers] = useState([]);
   const [layering, setLayering] = useState(false);
   const [layeringLabel, setLayeringLabel] = useState("");
   const [layerError, setLayerError] = useState("");
-
-  useEffect(() => {
-    setVaultCount(vaultItems.length);
-  }, [vaultItems.length]);
 
   const baseAvatarUrl = userProfile.referenceImage?.trim() || "";
   const currentAvatarState = appliedLayers.length
@@ -89,13 +192,32 @@ function KloztWorkspace({ userId }) {
     currentAvatarRef.current = currentAvatarState;
   }, [currentAvatarState]);
 
-  const [autofillEnabled, setAutofillEnabled] = useState(() => {
-    try {
-      return localStorage.getItem("klozt-autofill") === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [settings, setSettings] = useState(() => loadSettings());
+  const autoScanEnabled = settings.autoScan;
+  const lang = settings.language;
+
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  // Ensure chrome.storage.local is seeded on launch so content.js gets active commands immediately
+  useEffect(() => {
+    persistSettings(settingsRef.current);
+  }, []);
+
+  const updateSettings = useCallback((patch) => {
+    setSettings((current) => {
+      const merged = {
+        ...current,
+        ...patch,
+        commands: patch?.commands
+          ? { ...current.commands, ...patch.commands }
+          : current.commands,
+      };
+      return persistSettings(merged);
+    });
+  }, []);
 
   const [scrapedData, setScrapedData] = useState(null);
   const [scanning, setScanning] = useState(false);
@@ -114,9 +236,10 @@ function KloztWorkspace({ userId }) {
   const [savedCurrentScan, setSavedCurrentScan] = useState(false);
   const [vaultError, setVaultError] = useState("");
 
-  const [capturingGuide, setCapturingGuide] = useState(false);
+  const [overlayMode, setOverlayMode] = useState(null); // null | "size_guide" | "pick_garment"
   const [sizeGuideImage, setSizeGuideImage] = useState(null);
   const [captureError, setCaptureError] = useState("");
+  const [chartExpanded, setChartExpanded] = useState(true);
 
   const cropCanvasRef = useRef(null);
   const scrapedDataRef = useRef(null);
@@ -125,40 +248,132 @@ function KloztWorkspace({ userId }) {
     scrapedDataRef.current = scrapedData;
   }, [scrapedData]);
 
-  const toggleAutofill = (event) => {
-    const nextValue = event.target.checked;
-    setAutofillEnabled(nextValue);
-    try {
-      localStorage.setItem("klozt-autofill", String(nextValue));
-    } catch {
-      // ignore local preference write failure
-    }
+  const toggleAutoScan = (event) => {
+    updateSettings({ autoScan: event.target.checked });
   };
 
-  const scanCurrentPage = useCallback(async () => {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query) {
-      setScanError("chrome extension tabs api is unavailable in this environment.");
-      return;
+  const handleResetScan = useCallback(async () => {
+    // invalidate any in-flight scan/sizing/try-on requests so stale results never overwrite reset
+    latestScanTriggerId += 1;
+    latestScanRequestId += 1;
+    if (overlayMode) {
+      await sendToActiveTab({ action: "cancel_crop", mode: overlayMode }).catch(() => {});
     }
 
+    setScanning(false);
+    setOverlayMode(null);
+    setScrapedData(null);
+    setSizeGuideImage(null);
+    setSizingResult(null);
+    setSizingLoading(false);
+    setSizingError("");
+    setTryOnImageUrl(null);
+    setTryOnCached(false);
+    setTryOnLoading(false);
+    setTryOnError("");
+    setScanError("");
+    setCaptureError("");
+    setSavedCurrentScan(false);
+    setVaultError("");
+    setChartExpanded(true);
+  }, [overlayMode]);
+
+  const runProductPipeline = useCallback(async (normalizedScraped) => {
+    const requestId = ++latestScanRequestId;
+    setScrapedData(normalizedScraped);
+    // always clear any previous item's manual size-guide crop when switching items
+    setSizeGuideImage(null);
+    setScanError("");
+    setCaptureError("");
+    setSavedCurrentScan(false);
+    setVaultError("");
+    setChartExpanded(true);
+    setSizingResult(null);
+    setSizingError("");
+    setSizingLoading(true);
+    setTryOnImageUrl(null);
+    setTryOnCached(false);
+    setTryOnError("");
+    setTryOnLoading(Boolean(normalizedScraped.imageUrl && (currentAvatarRef.current || userProfile.referenceImage)));
+
+    const latestProfile = await fetchUserProfile(userId);
+    if (latestScanRequestId !== requestId) return;
+    setUserProfile(latestProfile);
+    const activeAvatarUrl = currentAvatarRef.current || latestProfile.referenceImage;
+    if (normalizedScraped.imageUrl && activeAvatarUrl) {
+      setTryOnLoading(true);
+    }
+
+    const sizingTask = (async () => {
+      try {
+        const result = await analyzeSizing(normalizedScraped, latestProfile, {
+          language: settingsRef.current.language,
+          sizeSystem: settingsRef.current.sizeSystem,
+        });
+        if (latestScanRequestId === requestId) {
+          setSizingResult(result);
+        }
+      } catch (err) {
+        if (latestScanRequestId === requestId) {
+          setSizingError(err?.message || "sizing analysis failed.");
+        }
+      } finally {
+        if (latestScanRequestId === requestId) setSizingLoading(false);
+      }
+    })();
+
+    const tryOnTask = (async () => {
+      if (!normalizedScraped.imageUrl || !activeAvatarUrl) {
+        if (latestScanRequestId === requestId) setTryOnLoading(false);
+        return;
+      }
+      try {
+        let hitCache = false;
+        const generatedUrl = await generateTryOn(
+          normalizedScraped.imageUrl,
+          { ...latestProfile, referenceImage: activeAvatarUrl },
+          {
+            description: normalizedScraped.title || normalizedScraped.description || "clothing garment",
+            onCacheHit: () => {
+              hitCache = true;
+            },
+          },
+        );
+        if (latestScanRequestId === requestId) {
+          setTryOnCached(hitCache);
+          setTryOnImageUrl(generatedUrl);
+          setAppliedLayers((current) => [
+            ...current,
+            {
+              imageUrl: generatedUrl,
+              label: normalizedScraped.title || "scanned garment",
+              source: normalizedScraped.source || "scanner",
+              cached: hitCache,
+              appliedAt: Date.now(),
+            },
+          ]);
+        }
+      } catch (err) {
+        if (latestScanRequestId === requestId) {
+          setTryOnError(err?.message || "virtual try-on image generation failed.");
+        }
+      } finally {
+        if (latestScanRequestId === requestId) setTryOnLoading(false);
+      }
+    })();
+
+    await Promise.allSettled([sizingTask, tryOnTask]);
+  }, [setUserProfile, userId]);
+
+  const scanCurrentPage = useCallback(async ({ silentInternalPage = false } = {}) => {
+    const triggerId = ++latestScanTriggerId;
     setScanning(true);
     setScanError("");
-    setVaultError("");
-    setSavedCurrentScan(false);
+    setCaptureError("");
 
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) {
-        setScanError("no active tab found.");
-        return;
-      }
-      if (tab.url && /^(chrome|chrome-extension|edge|about):/i.test(tab.url)) {
-        setScrapedData(null);
-        setScanError("browser internal pages cannot be scanned. open a regular webpage.");
-        return;
-      }
-
-      const response = await chrome.tabs.sendMessage(tab.id, { action: "GET_PRODUCT_INFO" });
+      const { tab, response } = await sendToActiveTab({ action: "GET_PRODUCT_INFO" });
+      if (latestScanTriggerId !== triggerId) return;
       if (!response) {
         setScanError("no product data returned from this page.");
         return;
@@ -171,211 +386,86 @@ function KloztWorkspace({ userId }) {
         url: response.url || tab.url || "",
       };
 
-      const latestProfile = await fetchUserProfile(userId);
-      setUserProfile(latestProfile);
-      setScrapedData(normalizedScraped);
       setScanning(false);
-
-      const requestId = ++latestScanRequestId;
-      setSizingResult(null);
-      setSizingError("");
-      setSizingLoading(true);
-      setTryOnImageUrl(null);
-      setTryOnCached(false);
-      setTryOnError("");
-      setTryOnLoading(Boolean(productImageUrl));
-
-      const sizingTask = (async () => {
-        try {
-          const result = await analyzeSizing(normalizedScraped, latestProfile);
-          if (latestScanRequestId === requestId) setSizingResult(result);
-        } catch (err) {
-          if (latestScanRequestId === requestId) {
-            setSizingError(err?.message || "sizing analysis failed.");
-          }
-        } finally {
-          if (latestScanRequestId === requestId) setSizingLoading(false);
-        }
-      })();
-
-      const tryOnTask = (async () => {
-        if (!productImageUrl) {
-          if (latestScanRequestId === requestId) {
-            setTryOnError("no product image found on this page to run virtual try-on.");
-          }
-          return;
-        }
-        try {
-          let hitCache = false;
-          const activeAvatarUrl = currentAvatarRef.current || latestProfile.referenceImage;
-          const generatedUrl = await generateTryOn(
-            productImageUrl,
-            { ...latestProfile, referenceImage: activeAvatarUrl },
-            {
-              description: normalizedScraped.title || normalizedScraped.description || "clothing garment",
-              onCacheHit: () => {
-                hitCache = true;
-              },
-            },
-          );
-          if (latestScanRequestId === requestId) {
-            setTryOnCached(hitCache);
-            setTryOnImageUrl(generatedUrl);
-            setAppliedLayers((current) => [
-              ...current,
-              {
-                imageUrl: generatedUrl,
-                label: normalizedScraped.title || "scanned garment",
-                source: normalizedScraped.source || "scanner",
-                cached: hitCache,
-                appliedAt: Date.now(),
-              },
-            ]);
-          }
-        } catch (err) {
-          if (latestScanRequestId === requestId) {
-            setTryOnError(err?.message || "virtual try-on image generation failed.");
-          }
-        } finally {
-          if (latestScanRequestId === requestId) setTryOnLoading(false);
-        }
-      })();
-
-      await Promise.allSettled([sizingTask, tryOnTask]);
+      await runProductPipeline(normalizedScraped);
     } catch (requestError) {
-      setScanError(
-        requestError?.message?.includes("Receiving end does not exist")
-          ? "content script not active on this tab yet. refresh the page and try again."
-          : (requestError?.message || "could not scan the current page."),
-      );
+      if (latestScanTriggerId === triggerId) {
+        if (!(silentInternalPage && requestError?.isInternalPage)) {
+          setScanError(requestError?.message || "could not scan the current page.");
+        }
+      }
     } finally {
-      setScanning(false);
+      if (latestScanTriggerId === triggerId) {
+        setScanning(false);
+      }
     }
-  }, [setUserProfile, userId]);
+  }, [runProductPipeline]);
+
+  // clear stale tab errors automatically when switching browser tabs
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.tabs?.onActivated) return undefined;
+    const handleTabActivated = () => {
+      setScanError("");
+      setCaptureError("");
+      if (autoScanEnabled && !profileLoading) {
+        void scanCurrentPage({ silentInternalPage: true });
+      }
+    };
+    chrome.tabs.onActivated.addListener(handleTabActivated);
+    return () => {
+      chrome.tabs.onActivated.removeListener(handleTabActivated);
+    };
+  }, [autoScanEnabled, profileLoading, scanCurrentPage]);
 
   useEffect(() => {
-    if (profileLoading || !autofillEnabled) return undefined;
+    if (profileLoading || !autoScanEnabled) return undefined;
 
-    void scanCurrentPage();
+    void scanCurrentPage({ silentInternalPage: true });
 
     if (typeof chrome === "undefined" || !chrome.tabs?.onUpdated) return undefined;
 
+    let spaTimer = null;
+    const scheduleScan = (delayMs) => {
+      if (spaTimer) clearTimeout(spaTimer);
+      spaTimer = window.setTimeout(() => {
+        spaTimer = null;
+        void scanCurrentPage({ silentInternalPage: true });
+      }, delayMs);
+    };
+
     const handleTabUpdated = (_tabId, changeInfo, tab) => {
-      if (changeInfo.status === "complete" && tab?.active) {
-        void scanCurrentPage();
+      if (!tab?.active) return;
+      if (changeInfo.status === "complete") {
+        scheduleScan(120);
+      } else if (typeof changeInfo.url === "string") {
+        // SPA client-side navigation (Next.js/React): give the new product DOM a beat to commit
+        scheduleScan(500);
       }
     };
 
     chrome.tabs.onUpdated.addListener(handleTabUpdated);
     return () => {
+      if (spaTimer) clearTimeout(spaTimer);
       chrome.tabs.onUpdated.removeListener(handleTabUpdated);
     };
-  }, [autofillEnabled, profileLoading, scanCurrentPage]);
+  }, [autoScanEnabled, profileLoading, scanCurrentPage]);
 
-  const startSizeGuideCapture = useCallback(async () => {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query) {
-      setCaptureError("chrome extension tabs api is unavailable in this environment.");
-      return;
-    }
-
+  const toggleOverlayCapture = useCallback(async (mode) => {
+    setScanError("");
     setCaptureError("");
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) {
-        setCaptureError("no active tab found.");
+      if (overlayMode === mode) {
+        await sendToActiveTab({ action: "cancel_crop", mode }).catch(() => {});
+        setOverlayMode(null);
         return;
       }
-
-      if (capturingGuide) {
-        await chrome.tabs.sendMessage(tab.id, { action: "cancel_crop" }).catch(() => {});
-        setCapturingGuide(false);
-        return;
-      }
-
-      if (tab.url && /^(chrome|chrome-extension|edge|about):/i.test(tab.url)) {
-        setCaptureError("browser internal pages cannot be captured. open a regular webpage.");
-        return;
-      }
-
-      await chrome.tabs.sendMessage(tab.id, { action: "start_crop" });
-      setCapturingGuide(true);
+      await sendToActiveTab({ action: "start_crop", mode });
+      setOverlayMode(mode);
     } catch (requestError) {
-      setCapturingGuide(false);
-      setCaptureError(
-        requestError?.message?.includes("Receiving end does not exist")
-          ? "content script not active on this tab yet. refresh the page and try again."
-          : (requestError?.message || "could not start size guide capture."),
-      );
+      setOverlayMode(null);
+      setCaptureError(requestError?.message || "could not start page overlay.");
     }
-  }, [capturingGuide]);
-
-  useEffect(() => {
-    if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return undefined;
-
-    const handleRuntimeMessage = (message) => {
-      if (message?.action === "crop_cancelled") {
-        setCapturingGuide(false);
-        if (message.reason && message.reason !== "capture cancelled.") {
-          setCaptureError(message.reason);
-        }
-        return;
-      }
-
-      if (message?.action === "crop_error") {
-        setCapturingGuide(false);
-        setCaptureError(message.error || "could not capture visible tab screenshot.");
-        return;
-      }
-
-      if (message?.action !== "crop_captured" || !message.screenshotDataUrl || !message.rect) return;
-
-      setCapturingGuide(false);
-      setCaptureError("");
-      setSizingError("");
-      setSizingLoading(true);
-      setSavedCurrentScan(false);
-
-      const requestId = ++latestScanRequestId;
-
-      (async () => {
-        try {
-          const croppedBase64 = await cropScreenshot(
-            cropCanvasRef.current,
-            message.screenshotDataUrl,
-            message.rect,
-          );
-
-          if (latestScanRequestId !== requestId) return;
-          setSizeGuideImage(croppedBase64);
-
-          const latestProfile = await fetchUserProfile(userId);
-          setUserProfile(latestProfile);
-
-          const visionResult = await analyzeSizeGuideImage(
-            croppedBase64,
-            latestProfile,
-            scrapedDataRef.current,
-          );
-          if (latestScanRequestId === requestId) {
-            setSizingResult(visionResult);
-          }
-        } catch (err) {
-          if (latestScanRequestId === requestId) {
-            setSizingError(err?.message || "could not analyze captured size guide.");
-          }
-        } finally {
-          if (latestScanRequestId === requestId) {
-            setSizingLoading(false);
-          }
-        }
-      })();
-    };
-
-    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
-    return () => {
-      chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
-    };
-  }, [setUserProfile, userId]);
+  }, [overlayMode]);
 
   const handleApplyGarmentLayer = useCallback(async ({ imageUrl, title, description, source = "vault" }) => {
     if (!imageUrl) {
@@ -429,6 +519,146 @@ function KloztWorkspace({ userId }) {
     }
   }, [setUserProfile, userId]);
 
+  useEffect(() => {
+    if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return undefined;
+
+    const handleRuntimeMessage = (message) => {
+      if (message?.action === "klozt_command") {
+        if (message.command === "scan-page") {
+          setActiveTab("scanner");
+          void scanCurrentPage();
+        } else if (message.command === "pick-garment") {
+          setOverlayMode("pick_garment");
+        }
+        return;
+      }
+
+      if (message?.action === "garment_picked" && message.garment?.imageUrl) {
+        setOverlayMode(null);
+        setCaptureError("");
+        if (activeTab === "room") {
+          void handleApplyGarmentLayer({
+            imageUrl: message.garment.imageUrl,
+            title: message.garment.title || "picked garment",
+            description: message.garment.description || message.garment.title || "clothing garment",
+            source: message.garment.source || "picker",
+          });
+        } else {
+          setActiveTab("scanner");
+          void runProductPipeline(message.garment);
+        }
+        return;
+      }
+
+      if (message?.action === "crop_cancelled") {
+        setOverlayMode(null);
+        if (message.reason && message.reason !== "capture cancelled.") {
+          setCaptureError(message.reason);
+        }
+        return;
+      }
+
+      if (message?.action === "crop_error") {
+        setOverlayMode(null);
+        setCaptureError(message.error || "could not capture visible tab screenshot.");
+        return;
+      }
+
+      if (message?.action !== "crop_captured" || !message.screenshotDataUrl || !message.rect) return;
+
+      const mode = message.mode || "size_guide";
+      setOverlayMode(null);
+      setCaptureError("");
+
+      if (mode === "pick_garment") {
+        void (async () => {
+          try {
+            const croppedGarment = await cropScreenshot(
+              cropCanvasRef.current,
+              message.screenshotDataUrl,
+              message.rect,
+            );
+            const meta = message.meta || {};
+            const picked = {
+              ...meta,
+              title: meta.title || "cropped garment",
+              description: meta.description || meta.title || "cropped garment",
+              imageUrl: croppedGarment,
+              source: meta.source || "crop",
+              url: meta.url || "",
+            };
+            if (activeTab === "room") {
+              await handleApplyGarmentLayer({
+                imageUrl: picked.imageUrl,
+                title: picked.title,
+                description: picked.description,
+                source: picked.source,
+              });
+            } else {
+              setActiveTab("scanner");
+              await runProductPipeline(picked);
+            }
+          } catch (err) {
+            setCaptureError(err?.message || "could not crop selected garment.");
+          }
+        })();
+        return;
+      }
+
+      // size_guide crop -> vision sizing analysis
+      setSizingError("");
+      setSizingLoading(true);
+      setSavedCurrentScan(false);
+
+      const requestId = ++latestScanRequestId;
+
+      void (async () => {
+        try {
+          const croppedBase64 = await cropScreenshot(
+            cropCanvasRef.current,
+            message.screenshotDataUrl,
+            message.rect,
+          );
+
+          if (latestScanRequestId !== requestId) return;
+          setSizeGuideImage(croppedBase64);
+
+          const latestProfile = await fetchUserProfile(userId);
+          setUserProfile(latestProfile);
+
+          const visionResult = await analyzeSizeGuideImage(
+            croppedBase64,
+            latestProfile,
+            scrapedDataRef.current,
+          );
+          if (latestScanRequestId === requestId) {
+            setSizingResult(visionResult);
+          }
+        } catch (err) {
+          if (latestScanRequestId === requestId) {
+            setSizingError(err?.message || "could not analyze captured size guide.");
+          }
+        } finally {
+          if (latestScanRequestId === requestId) {
+            setSizingLoading(false);
+          }
+        }
+      })();
+    };
+
+    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    return () => {
+      chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+    };
+  }, [
+    activeTab,
+    handleApplyGarmentLayer,
+    runProductPipeline,
+    scanCurrentPage,
+    setUserProfile,
+    userId,
+  ]);
+
   const handleUndoLayer = useCallback(() => {
     setLayerError("");
     setAppliedLayers((current) => current.slice(0, -1));
@@ -439,353 +669,481 @@ function KloztWorkspace({ userId }) {
     setAppliedLayers([]);
   }, []);
 
-  const handleLayerVaultItem = useCallback((item) => {
-    setActiveTab("room");
-    void handleApplyGarmentLayer({
-      imageUrl: item.garmentImageUrl || item.tryOnImageUrl,
-      title: item.title || "vault item",
-      description: item.title || "clothing garment",
-      source: "vault",
-    });
-  }, [handleApplyGarmentLayer]);
-
-  const canSaveToVault = Boolean(
+  const alreadyInVault = Boolean(
     scrapedData
-      && !sizingLoading
-      && !tryOnLoading
-      && tryOnImageUrl
-      && sizingResult?.recommendedSize,
+      && savedItems.some(
+        (item) =>
+          (scrapedData.url && item.url && item.url === scrapedData.url)
+          || (scrapedData.imageUrl && item.garmentImageUrl && item.garmentImageUrl === scrapedData.imageUrl),
+      ),
   );
 
+  const canSaveToVault = Boolean(scrapedData && (scrapedData.imageUrl || tryOnImageUrl));
+  const isInWardrobe = savedCurrentScan || alreadyInVault;
+
   const handleSaveToVault = async () => {
-    if (!canSaveToVault || savingToVault || savedCurrentScan) return;
+    if (!canSaveToVault || savingToVault || isInWardrobe) return;
     setSavingToVault(true);
     setVaultError("");
     try {
       await addVaultItem({
         title: scrapedData.title || "untitled product",
         url: scrapedData.url || "",
-        tryOnImageUrl,
-        recommendedSize: sizingResult.recommendedSize,
+        garmentImageUrl: scrapedData.imageUrl || "",
+        tryOnImageUrl: tryOnImageUrl || "",
+        recommendedSize: sizingResult?.recommendedSize || "",
+        isSuggestion: false,
       });
       setSavedCurrentScan(true);
     } catch (saveError) {
-      setVaultError(saveError?.message || "could not save item to vault.");
+      setVaultError(saveError?.message || "could not save item to wardrobe.");
     } finally {
       setSavingToVault(false);
     }
   };
 
   const hasReferencePhoto = Boolean(userProfile.referenceImage?.trim());
-  const profileSummary = formatProfileSummary(userProfile);
   const showResultsSection = Boolean(
     scrapedData || sizeGuideImage || sizingLoading || sizingResult || sizingError,
   );
+  const hasResettableState = Boolean(
+    showResultsSection || scanError || captureError || overlayMode,
+  );
+
+  const navRef = useRef(null);
+  const tabRefs = useRef({});
+  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0 });
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const btn = tabRefs.current[activeTab];
+      if (!btn) return;
+      setIndicatorStyle({ left: btn.offsetLeft, width: btn.offsetWidth });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined" || !navRef.current) return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(navRef.current);
+    return () => ro.disconnect();
+  }, [activeTab, lang]);
+
+  // In-panel custom keyboard shortcuts + Esc cancellation while pick overlay is open
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (overlayMode && (event.key === "Escape" || event.code === "Escape")) {
+        event.preventDefault();
+        event.stopPropagation();
+        const activeMode = overlayMode;
+        setOverlayMode(null);
+        void sendToActiveTab({ action: "cancel_crop", mode: activeMode }).catch(() => {});
+        return;
+      }
+      if (activeTab === "settings") return;
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLInputElement
+        || el instanceof HTMLTextAreaElement
+        || el instanceof HTMLSelectElement
+        || el?.isContentEditable
+      ) {
+        return;
+      }
+      if (matchesShortcutEvent(event, settings.commands.scanPage)) {
+        event.preventDefault();
+        setActiveTab("scanner");
+        void scanCurrentPage();
+      } else if (matchesShortcutEvent(event, settings.commands.pickGarment)) {
+        event.preventDefault();
+        setActiveTab("scanner");
+        void toggleOverlayCapture("pick_garment");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [activeTab, overlayMode, scanCurrentPage, settings.commands, toggleOverlayCapture]);
+
+  const isLockedKloztView = activeTab === "room";
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
+    <div
+      className={
+        isLockedKloztView
+          ? "h-screen overflow-hidden bg-transparent text-foreground flex flex-col"
+          : "min-h-screen bg-transparent text-foreground flex flex-col"
+      }
+    >
       <canvas ref={cropCanvasRef} hidden />
 
-      <nav
-        aria-label="klozt views"
-        className="sticky top-0 z-20 grid grid-cols-4 divide-x divide-border border-b border-border bg-surface-subtle"
-      >
+      <nav ref={navRef} aria-label="klozt views" className="archive-nav shrink-0">
+        <div
+          className="archive-nav-indicator"
+          style={{
+            width: `${indicatorStyle.width}px`,
+            transform: `translateX(${indicatorStyle.left}px)`,
+          }}
+          aria-hidden="true"
+        />
         {TABS.map((tab) => {
           const active = activeTab === tab.id;
-          const count = tab.id === "room"
-            ? appliedLayers.length
-            : tab.id === "vault"
-              ? vaultCount
-              : 0;
+          const label = t(lang, tab.labelKey);
+          const TabIcon = tab.icon;
           return (
             <button
               key={tab.id}
+              ref={(node) => {
+                if (node) tabRefs.current[tab.id] = node;
+              }}
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-none py-2.5 px-2 font-sans text-xs font-semibold tracking-tight transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground cursor-pointer ${
-                active
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-surface-subtle text-muted hover:text-foreground hover:bg-surface"
-              }`}
+              className="archive-tab"
             >
-              <span>{tab.label}</span>
-              {count > 0 && (
-                <span
-                  className={`font-mono text-[10px] font-bold leading-none ${
-                    active ? "text-primary-foreground" : "text-foreground"
-                  }`}
-                >
-                  {count}
-                </span>
-              )}
+              <TabIcon size={14} weight={active ? "bold" : "regular"} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      <main className={activeTab === "vault" ? "flex-1" : "flex-1 p-4 space-y-4"}>
+      <main
+        key={activeTab}
+        className={
+          isLockedKloztView
+            ? "archive-panel flex-1 min-h-0 flex flex-col overflow-hidden px-5 pt-4 pb-0"
+            : "archive-panel flex-1 px-5 py-5"
+        }
+      >
         {activeTab === "scanner" && (
-          <section
-            aria-label="page scanner"
-            className="rounded-sm bg-surface border border-border p-4 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-3 rounded-sm bg-surface-subtle border border-border px-3 py-2.5">
-              <div className="min-w-0">
-                <span className="font-mono block text-[10px] text-muted">active profile</span>
-                <p className="font-mono truncate text-[11px] text-foreground mt-0.5">
-                  {profileLoading
-                    ? "loading cloud profile..."
-                    : `${profileSummary || "no metrics saved"}${hasReferencePhoto ? " · photo set" : " · no photo"}`}
-                </p>
-              </div>
+          <section aria-label={t(lang, "nav.scan")} className="space-y-5">
+            {stylistPicks.length > 0 && (
               <button
                 type="button"
-                onClick={() => setActiveTab("profile")}
-                className="shrink-0 rounded-sm bg-surface border border-border px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors duration-150 hover:bg-primary hover:text-primary-foreground hover:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
+                onClick={() => setActiveTab("room")}
+                className="archive-btn w-full flex items-center justify-between gap-2 border-b border-success/40 pb-2.5 text-left cursor-pointer"
               >
-                {hasReferencePhoto ? "edit" : "set up"}
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success">
+                  <Sparkle size={12} weight="fill" aria-hidden="true" />
+                  {stylistPicks.length} {t(lang, stylistPicks.length === 1 ? "scan.stylistPick" : "scan.stylistPicks")}
+                </span>
+                <span className="font-mono text-[11px] text-muted">{t(lang, "scan.view")}</span>
               </button>
-            </div>
+            )}
 
             <div className="space-y-3">
-              <label className="inline-flex items-center gap-2 text-xs text-muted hover:text-foreground transition-colors cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autofillEnabled}
-                  onChange={toggleAutofill}
-                  className="h-3.5 w-3.5 accent-primary cursor-pointer"
-                />
-                <span>autofill on page load</span>
-              </label>
-
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={scanCurrentPage}
+                  onClick={() => void scanCurrentPage()}
                   disabled={scanning}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-sm bg-primary text-primary-foreground border border-primary px-3 py-2.5 text-xs font-semibold transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground hover:border-border disabled:bg-surface-subtle disabled:text-muted disabled:border-border disabled:cursor-wait focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
+                  title={`${t(lang, "settings.cmdScanPage")} (${settings.commands.scanPage})`}
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-none bg-primary text-primary-foreground border border-primary h-10 px-3 text-[12.5px] font-medium transition-opacity duration-200 hover:opacity-88 disabled:opacity-45 disabled:cursor-wait focus-visible:outline-none cursor-pointer"
                 >
-                  <Scan size={14} aria-hidden="true" />
-                  {scanning ? "scanning..." : "scan page"}
+                  <Scan size={15} aria-hidden="true" />
+                  <span>{scanning ? t(lang, "scan.scanning") : t(lang, "scan.scan")}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={startSizeGuideCapture}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-sm border px-3 py-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer ${
-                    capturingGuide
+                  onClick={() => void toggleOverlayCapture("pick_garment")}
+                  title={`${t(lang, "settings.cmdPickGarment")} (${settings.commands.pickGarment})`}
+                  className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-none border h-10 px-3 text-[12.5px] font-medium focus-visible:outline-none focus-visible:border-foreground cursor-pointer ${
+                    overlayMode === "pick_garment"
                       ? "bg-primary text-primary-foreground border-primary"
-                      : "bg-surface-subtle text-foreground border-border hover:bg-surface-elevated"
+                      : "archive-btn bg-transparent text-foreground border-border"
                   }`}
                 >
-                  <Crop size={14} aria-hidden="true" />
-                  {capturingGuide ? "cancel crop" : "size guide"}
+                  <Crosshair size={15} aria-hidden="true" />
+                  <span>{overlayMode === "pick_garment" ? t(lang, "scan.cancel") : t(lang, "scan.pick")}</span>
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <label className="inline-flex items-center gap-2 text-[12px] text-muted hover:text-foreground transition-colors cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoScanEnabled}
+                    onChange={toggleAutoScan}
+                    className="h-3.5 w-3.5 accent-primary cursor-pointer"
+                  />
+                  <span>{t(lang, "scan.autoScan")}</span>
+                </label>
+                {hasResettableState && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetScan()}
+                    title={t(lang, "scan.reset")}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    <ArrowCounterClockwise size={12} aria-hidden="true" />
+                    {t(lang, "scan.reset")}
+                  </button>
+                )}
               </div>
             </div>
 
-            {capturingGuide && (
+            {overlayMode && (
               <p
                 role="status"
-                className="font-mono rounded-sm border border-dashed border-border bg-surface-subtle px-3 py-2 text-[11px] text-foreground"
+                className="font-mono border-l-2 border-foreground pl-3 py-1 text-[11.5px] text-foreground"
               >
-                drag a box around the size guide on the page (press esc to cancel).
+                {t(lang, "scan.pickHint")}
               </p>
             )}
             {scanError && (
-              <p className="font-mono text-xs text-destructive" role="alert">
+              <p className="font-mono text-[12px] text-destructive" role="alert">
                 {scanError}
               </p>
             )}
-            {captureError && (
-              <p className="font-mono text-xs text-destructive" role="alert">
+            {captureError && captureError !== scanError && (
+              <p className="font-mono text-[12px] text-destructive" role="alert">
                 {captureError}
               </p>
             )}
 
-            {!showResultsSection && !scanError && !captureError && (
-              <div className="rounded-sm bg-surface-subtle border border-border p-4 space-y-1.5">
-                <p className="text-xs font-bold tracking-tight text-foreground">
-                  try anything on before you buy
-                </p>
-                <p className="text-xs leading-relaxed text-muted">
-                  open any item on zara, stockx, vinted, or your favorite store, then hit{" "}
-                  <span className="text-foreground font-semibold">scan page</span> or crop a{" "}
-                  <span className="text-foreground font-semibold">size guide</span>.
-                </p>
-              </div>
+            {!showResultsSection && !scanError && !captureError && !overlayMode && (
+              <p className="m-0 pt-3.5 border-t border-border/50 text-[12.5px] leading-relaxed text-muted">
+                {t(lang, "scan.empty")}
+              </p>
             )}
 
             {scrapedData && (
-              <article className="flex items-start gap-3 pt-4 border-t border-border">
-                {scrapedData.imageUrl && (
-                  <img
-                    src={scrapedData.imageUrl}
-                    alt={scrapedData.title || "scraped product"}
-                    className="w-16 h-20 rounded-sm object-cover shrink-0 border border-border bg-surface-subtle"
-                  />
+              <article className="pt-4 border-t border-border/70 flex flex-col gap-3.5">
+                {tryOnLoading ? (
+                  <div
+                    aria-busy="true"
+                    aria-live="polite"
+                    className="relative w-full aspect-[3/4] border border-border/80 bg-surface overflow-hidden flex items-center justify-center"
+                  >
+                    {baseAvatarUrl && (
+                      <img
+                        src={baseAvatarUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-full object-contain opacity-35"
+                      />
+                    )}
+                    <div className="absolute inset-x-6 bottom-5 h-0.5 bg-border overflow-hidden">
+                      <div className="h-full w-1/2 bg-primary animate-pulse" />
+                    </div>
+                  </div>
+                ) : tryOnImageUrl || baseAvatarUrl ? (
+                  <div className="w-full aspect-[3/4] border border-border/80 bg-surface overflow-hidden flex items-center justify-center">
+                    <img
+                      src={tryOnImageUrl || baseAvatarUrl}
+                      alt={scrapedData.title || "avatar preview"}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("settings")}
+                    aria-label={t(lang, "scan.addAvatarInProfile")}
+                    title={t(lang, "scan.addAvatarInProfile")}
+                    className="w-full aspect-[3/4] border border-dashed border-border/90 bg-surface/60 hover:border-foreground transition-colors flex items-center justify-center text-muted hover:text-foreground cursor-pointer"
+                  >
+                    <UserPlus size={28} weight="light" aria-hidden="true" />
+                  </button>
                 )}
-                <div className="min-w-0 flex-1 space-y-1">
-                  {scrapedData.source && (
-                    <span className="font-mono block text-[10px] text-muted">
-                      {scrapedData.source}
-                    </span>
-                  )}
-                  <h2 className="text-xs font-semibold leading-snug text-foreground line-clamp-2">
+
+                {scrapedData.imageUrl && (
+                  <div className="w-full aspect-[4/3] border border-border/80 bg-surface p-3 flex items-center justify-center overflow-hidden">
+                    <img
+                      src={scrapedData.imageUrl}
+                      alt={scrapedData.title || "scraped product"}
+                      className="max-w-full max-h-full object-contain mix-blend-multiply"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <h2 className="text-[13.5px] font-semibold leading-snug tracking-tight text-foreground line-clamp-2">
                     {scrapedData.title || "untitled page"}
                   </h2>
-                  {scrapedData.description && (
-                    <p className="text-[11px] leading-relaxed text-muted line-clamp-2">
-                      {scrapedData.description}
-                    </p>
+                  {scrapedData.source && (
+                    <span className="font-mono text-[10.5px] text-muted">
+                      {scrapedData.source.replace(/^www\./i, "")}
+                    </span>
                   )}
                 </div>
               </article>
             )}
 
             {showResultsSection && (
-              <div className="pt-4 border-t border-border space-y-4">
-                <section aria-label="sizing analysis" className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-mono text-[10px] text-muted">sizing recommendation</h3>
-                    <div className="inline-flex items-center gap-1.5">
-                      {!sizingLoading && sizingResult?.cached && (
-                        <span className="font-mono rounded-sm bg-surface-subtle border border-border px-2 py-0.5 text-[10px] text-muted">
-                          cached
-                        </span>
-                      )}
-                      {!sizingLoading && sizingResult?.recommendedSize && (
-                        <span className="font-mono rounded-sm bg-primary text-primary-foreground px-2 py-0.5 text-[11px] font-bold">
-                          {sizingResult.recommendedSize}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
+              <div className="space-y-4">
+                <section aria-label="sizing analysis" className="space-y-3">
                   {sizeGuideImage && (
-                    <figure className="space-y-1">
-                      <div className="overflow-hidden rounded-sm bg-surface-subtle border border-border">
+                    <figure className="m-0 space-y-1">
+                      <div className="overflow-hidden border border-border/80 archive-sheet">
                         <img
                           src={sizeGuideImage}
                           alt="captured size guide crop"
                           className="w-full max-h-40 object-contain"
                         />
                       </div>
-                      <figcaption className="font-mono text-[10px] text-muted">captured size guide</figcaption>
+                      <figcaption className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted">
+                        <span>cropped chart</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSizeGuideImage(null);
+                            setSizingError("");
+                          }}
+                          className="inline-flex items-center gap-0.5 text-muted hover:text-foreground cursor-pointer"
+                        >
+                          <X size={10} aria-hidden="true" /> clear
+                        </button>
+                      </figcaption>
                     </figure>
                   )}
 
-                  {sizingLoading && (
-                    <div className="space-y-2" aria-busy="true">
-                      <div className="h-3 w-full rounded-sm bg-surface-subtle animate-pulse" />
-                      <div className="h-3 w-3/4 rounded-sm bg-surface-subtle animate-pulse" />
-                      <p className="sr-only">analyzing sizing</p>
+                  {scrapedData && (scrapedData.sizeChart || scrapedData.sizeChartImageUrl || scrapedData.availableSizes?.length > 0) && (
+                    <div className="border-t border-border/70 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setChartExpanded((open) => !open)}
+                        aria-expanded={chartExpanded}
+                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <Ruler size={13} className="shrink-0 text-muted" aria-hidden="true" />
+                          <span className="font-mono text-[11px] text-foreground shrink-0">
+                            {t(lang, "scan.sizeChart")}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-2 shrink-0">
+                          {!sizingLoading && sizingResult?.recommendedSize && (
+                            <span className="font-mono bg-primary text-primary-foreground px-2 py-0.5 text-[11px] font-bold">
+                              {sizingResult.recommendedSize}
+                            </span>
+                          )}
+                          {chartExpanded ? (
+                            <CaretUp size={12} className="shrink-0 text-muted" aria-hidden="true" />
+                          ) : (
+                            <CaretDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+
+                      {chartExpanded && (
+                        <div className="pt-2.5 space-y-2">
+                          {scrapedData.availableSizes?.length > 0 && (
+                            <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pr-0.5">
+                              {scrapedData.availableSizes.map((sz) => {
+                                const isPick = cellMatchesRecommendedSize(sz, sizingResult?.recommendedSize);
+                                return (
+                                  <span
+                                    key={sz}
+                                    className={`font-mono border px-1.5 py-0.5 text-[10px] ${
+                                      isPick
+                                        ? "bg-primary text-primary-foreground border-primary font-bold"
+                                        : "border-border/70 text-foreground"
+                                    }`}
+                                  >
+                                    {sz}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {scrapedData.sizeChartImageUrl && !sizeGuideImage && (
+                            <div className="overflow-hidden border border-border/80 archive-sheet">
+                              <img
+                                src={scrapedData.sizeChartImageUrl}
+                                alt="auto-detected size chart from page"
+                                className="w-full max-h-40 object-contain"
+                              />
+                            </div>
+                          )}
+
+                          {scrapedData.sizeChart?.headers?.length > 0 && scrapedData.sizeChart?.rows?.length > 0 && (
+                            <div className="max-h-56 overflow-auto border border-border/70 archive-sheet">
+                              <table className="w-full border-collapse text-left font-mono text-[10px]">
+                                <thead className="sticky top-0 bg-surface-subtle border-b border-border/70">
+                                  <tr>
+                                    {scrapedData.sizeChart.headers.map((header, idx) => (
+                                      <th
+                                        key={`${header}-${idx}`}
+                                        className="px-2 py-1 font-semibold text-muted whitespace-nowrap"
+                                      >
+                                        {header}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border/50">
+                                  {scrapedData.sizeChart.rows.map((row, rowIdx) => {
+                                    const rowHighlighted = row.some((cell, cellIdx) =>
+                                      cellMatchesRecommendedSize(
+                                        cell,
+                                        sizingResult?.recommendedSize,
+                                        scrapedData.sizeChart.headers[cellIdx] || "",
+                                      ),
+                                    );
+                                    return (
+                                      <tr
+                                        key={rowIdx}
+                                        className={
+                                          rowHighlighted
+                                            ? "bg-primary/10 text-foreground font-bold"
+                                            : "text-foreground/90"
+                                        }
+                                      >
+                                        {row.map((cell, cellIdx) => (
+                                          <td key={cellIdx} className="px-2 py-1 whitespace-nowrap">
+                                            {cell}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  {sizingError && (
-                    <p className="font-mono text-xs text-destructive" role="alert">
-                      {sizingError}
-                    </p>
-                  )}
-                  {!sizingLoading && sizingResult && (
-                    <p className="text-xs leading-relaxed text-foreground">
-                      {sizingResult.summary}
-                    </p>
                   )}
                 </section>
 
-                {scrapedData && (
-                  <section aria-label="virtual try-on" className="pt-4 border-t border-border space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-mono text-[10px] text-muted">virtual try-on</h3>
-                      {!tryOnLoading && tryOnImageUrl && tryOnCached && (
-                        <span className="font-mono rounded-sm bg-surface-subtle border border-border px-2 py-0.5 text-[10px] text-muted">
-                          cached
-                        </span>
-                      )}
-                    </div>
-
-                    {tryOnLoading && (
-                      <div
-                        aria-busy="true"
-                        aria-live="polite"
-                        className="aspect-[3/4] max-h-80 w-full rounded-sm bg-surface-subtle border border-border flex flex-col items-center justify-center gap-2.5"
-                      >
-                        <div className="w-16 h-1 bg-surface overflow-hidden">
-                          <div className="h-full w-1/2 bg-primary animate-pulse" />
-                        </div>
-                        <span className="font-mono text-[11px] text-muted">generating try-on (5–10s)...</span>
-                      </div>
-                    )}
-
-                    {tryOnError && (
-                      <div className="rounded-sm bg-surface-subtle border border-border p-3.5 space-y-2.5">
-                        <p className="font-mono text-xs text-destructive" role="alert">
-                          {tryOnError}
-                        </p>
-                        {!hasReferencePhoto && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("profile")}
-                            className="inline-flex items-center justify-center rounded-sm bg-primary text-primary-foreground border border-primary px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
-                          >
-                            open profile tab
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {!tryOnLoading && tryOnImageUrl && (
-                      <figure>
-                        <div className="overflow-hidden rounded-sm bg-surface-subtle border border-border">
-                          <img
-                            src={tryOnImageUrl}
-                            alt={`virtual try-on for ${scrapedData.title || "garment"}`}
-                            className="w-full max-h-96 object-contain"
-                          />
-                        </div>
-                      </figure>
-                    )}
-                  </section>
-                )}
-
                 {canSaveToVault && (
-                  <div className="flex items-center gap-2 pt-2">
+                  <div className="flex items-center gap-2.5 pt-1">
                     <button
                       type="button"
                       onClick={handleSaveToVault}
-                      disabled={savingToVault || savedCurrentScan}
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-sm border px-4 py-2.5 text-xs font-semibold transition-colors duration-150 disabled:cursor-default focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer ${
-                        savedCurrentScan
-                          ? "bg-surface-subtle text-muted border-border"
-                          : "bg-primary text-primary-foreground border-primary hover:bg-surface-elevated hover:text-foreground hover:border-border"
+                      disabled={savingToVault || isInWardrobe}
+                      className={`flex-1 inline-flex items-center justify-center gap-2 border h-11 px-4 text-[13px] font-medium transition-opacity disabled:cursor-default cursor-pointer ${
+                        isInWardrobe
+                          ? "border-border text-muted"
+                          : "bg-primary text-primary-foreground border-primary hover:opacity-88"
                       }`}
                     >
-                      {savedCurrentScan ? (
+                      {isInWardrobe ? (
                         <>
-                          <Check size={14} weight="bold" aria-hidden="true" /> saved to vault
+                          <Check size={15} weight="bold" aria-hidden="true" /> {t(lang, "scan.saved")}
                         </>
                       ) : (
                         <>
-                          <BookmarkSimple size={14} weight="bold" aria-hidden="true" />
-                          {savingToVault ? "saving..." : "save to vault"}
+                          <Plus size={15} weight="bold" aria-hidden="true" />
+                          {savingToVault ? t(lang, "scan.saving") : t(lang, "scan.saveToVault")}
                         </>
                       )}
                     </button>
-                    {savedCurrentScan && (
+                    {isInWardrobe && (
                       <button
                         type="button"
-                        onClick={() => setActiveTab("vault")}
-                        className="rounded-sm bg-surface-subtle border border-border px-4 py-2.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground cursor-pointer"
+                        onClick={() => setActiveTab("room")}
+                        className="archive-btn border border-border h-11 px-4 text-[13px] font-medium text-foreground cursor-pointer"
                       >
-                        view vault
+                        {t(lang, "nav.klozt")} →
                       </button>
                     )}
                   </div>
                 )}
 
                 {vaultError && (
-                  <p className="font-mono text-xs text-destructive" role="alert">
+                  <p className="m-0 font-mono text-[11px] text-destructive" role="alert">
                     {vaultError}
                   </p>
                 )}
@@ -796,34 +1154,46 @@ function KloztWorkspace({ userId }) {
 
         {activeTab === "room" && (
           <DressingRoomTab
+            language={lang}
             baseAvatarUrl={baseAvatarUrl}
             currentAvatarState={currentAvatarState}
             appliedLayers={appliedLayers}
             layering={layering}
-            layeringLabel={layeringLabel}
             layerError={layerError}
-            scrapedData={scrapedData}
             vaultItems={vaultItems}
             vaultLoading={vaultLoading}
+            vaultError={vaultLoadError}
+            pickingGarment={overlayMode === "pick_garment"}
             onApplyGarment={handleApplyGarmentLayer}
+            onRemoveItem={removeVaultItem}
+            onPickGarment={() => void toggleOverlayCapture("pick_garment")}
             onUndo={handleUndoLayer}
             onReset={handleResetLayers}
-            onOpenProfile={() => setActiveTab("profile")}
+            onOpenSettings={() => setActiveTab("settings")}
             onOpenScanner={() => setActiveTab("scanner")}
           />
         )}
 
-        {activeTab === "vault" && (
-          <VaultView
-            userId={userId}
-            onOpenScanner={() => setActiveTab("scanner")}
-            onLayerItem={handleLayerVaultItem}
-            onCountChange={setVaultCount}
+        {activeTab === "hunt" && (
+          <HuntTab
+            language={lang}
+            currency={settings.currency}
+            onTryOnItem={(item) => {
+              setActiveTab("room");
+              void handleApplyGarmentLayer({
+                imageUrl: item.imageUrl,
+                title: item.title,
+                description: item.description || item.title,
+                source: item.source || "search",
+              });
+            }}
           />
         )}
 
-        {activeTab === "profile" && (
-          <ProfileTab
+        {activeTab === "settings" && (
+          <SettingsTab
+            settings={settings}
+            onUpdateSettings={updateSettings}
             userId={userId}
             onProfileSync={setUserProfile}
           />

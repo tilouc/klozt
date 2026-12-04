@@ -6,11 +6,11 @@ export function AuthGate({ children }) {
 
   if (!isSupabaseConfigured) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <div className="min-h-screen bg-transparent text-foreground flex flex-col">
         <main className="flex-1 p-4">
           <section
             aria-label="supabase configuration required"
-            className="rounded-none bg-surface border border-border p-4 space-y-3"
+            className="space-y-3"
           >
             <div className="flex items-center justify-between border-b border-border pb-2">
               <h2 className="text-xs font-bold tracking-tight text-foreground">
@@ -41,14 +41,15 @@ export function AuthGate({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col" aria-busy="true" aria-live="polite">
+      <div className="min-h-screen bg-transparent text-foreground flex flex-col" aria-busy="true" aria-live="polite">
         <main className="flex-1 p-4">
-          <div className="rounded-none bg-surface border border-border p-4 space-y-3">
-            <div className="h-3.5 w-32 bg-surface-subtle animate-pulse" />
-            <div className="h-10 w-full bg-surface-subtle animate-pulse" />
-            <div className="grid grid-cols-2 gap-2">
-              <div className="h-9 bg-surface-subtle animate-pulse" />
-              <div className="h-9 bg-surface-subtle animate-pulse" />
+          <div className="space-y-3">
+            <div className="h-3 w-28 bg-surface-subtle animate-pulse" />
+            <div className="h-8 w-full bg-surface-subtle animate-pulse" />
+            <div className="grid grid-cols-3 gap-1.5">
+              <div className="h-8 bg-surface-subtle animate-pulse" />
+              <div className="h-8 bg-surface-subtle animate-pulse" />
+              <div className="h-8 bg-surface-subtle animate-pulse" />
             </div>
             <p className="sr-only">initializing cloud session</p>
           </div>
@@ -59,11 +60,11 @@ export function AuthGate({ children }) {
 
   if (error || !session || !userId) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <div className="min-h-screen bg-transparent text-foreground flex flex-col">
         <main className="flex-1 p-4">
           <section
             aria-label="session connection error"
-            className="rounded-none bg-surface border border-border p-4 space-y-4"
+            className="space-y-4"
           >
             <div className="space-y-1.5">
               <h2 className="text-xs font-bold tracking-tight text-foreground">could not connect session</h2>

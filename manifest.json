@@ -5,17 +5,18 @@
   "version": "1.0.0",
   "description": "klozt - ai virtual try-on and sizing chrome extension.",
   "icons": {
-    "16": "icon.png",
-    "32": "icon.png",
-    "48": "icon.png",
-    "128": "icon.png"
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
   },
   "permissions": [
     "sidePanel",
     "activeTab",
     "storage",
     "scripting",
-    "tabs"
+    "tabs",
+    "tabGroups"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -23,10 +24,10 @@
   "action": {
     "default_title": "open klozt",
     "default_icon": {
-      "16": "icon.png",
-      "32": "icon.png",
-      "48": "icon.png",
-      "128": "icon.png"
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
     }
   },
   "side_panel": {
@@ -45,5 +46,21 @@
         "src/content.js"
       ]
     }
-  ]
+  ],
+  "commands": {
+    "scan-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+K",
+        "mac": "Alt+Shift+K"
+      },
+      "description": "scan the current product page in klozt"
+    },
+    "pick-garment": {
+      "suggested_key": {
+        "default": "Alt+Shift+G",
+        "mac": "Alt+Shift+G"
+      },
+      "description": "pick or crop any garment on the page for virtual try-on"
+    }
+  }
 }
