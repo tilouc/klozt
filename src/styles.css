@@ -1,30 +1,35 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
 @import "tailwindcss";
 
 :root {
-  /* Archival crumpled rag-paper palette */
-  --background: #EFECE3;
-  --surface: #F7F4EC;
-  --surface-elevated: #E3DDD0;
-  --surface-subtle: #EAE4D7;
-  --border: #CFC7B7;
-  --foreground: #181613;
-  --muted: #6C655A;
-  --primary: #181613;
-  --primary-foreground: #F7F4EC;
-  --accent: #181613;
-  --accent-foreground: #F7F4EC;
+  /* Subtle warm off-white beige crumpled archival cotton-paper palette */
+  --background: #F5F1E9;
+  --surface: #FBF9F4;
+  --surface-elevated: #EDE8DE;
+  --surface-subtle: #F1EDE4;
+  --border: #DDD6C9;
+  --foreground: #1A1917;
+  --muted: #726C62;
+  --primary: #1A1917;
+  --primary-foreground: #FBF9F4;
+  --accent: #1A1917;
+  --accent-foreground: #FBF9F4;
+  /* Single archival pigment: oxidized vermilion garment-stamp ink (micro-signals only) */
+  --stamp: #B43822;
+  --stamp-foreground: #FBF9F4;
   --destructive: #A93226;
   --success: #256139;
 
-  /* Procedural crumpled paper relief + fine cotton rag grain (zero external assets, MV3 CSP-safe) */
-  --paper-creases: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' viewBox='0 0 520 520'%3E%3Cfilter id='c' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.013' numOctaves='5' seed='11' result='n'/%3E%3CfeDiffuseLighting in='n' lighting-color='%23fffdf7' surfaceScale='3.2' diffuseConstant='1.05' result='l'%3E%3CfeDistantLight azimuth='42' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='520' height='520' filter='url(%23c)'/%3E%3C/svg%3E");
-  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)' opacity='0.55'/%3E%3C/svg%3E");
+  /* Procedural warm off-white beige crumpled-paper relief + fine cotton rag grain (zero external assets, MV3 CSP-safe) */
+  --paper-creases: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' viewBox='0 0 520 520'%3E%3Cfilter id='c' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.013' numOctaves='5' seed='11' result='n'/%3E%3CfeDiffuseLighting in='n' lighting-color='%23fffdf8' surfaceScale='2.8' diffuseConstant='1.18' result='l'%3E%3CfeDistantLight azimuth='42' elevation='62'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='520' height='520' filter='url(%23c)'/%3E%3C/svg%3E");
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)' opacity='0.48'/%3E%3C/svg%3E");
 }
 
 @theme inline {
-  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+  /* Archival fashion pairing (100% self-hosted offline woff2, zero CDN):
+     sans: Familjen Grotesk (Stockholm studio neo-grotesque — quiet editorial lookbook voice)
+     mono: Chivo Mono (Omnibus-Type — tight garment care-tag & size-chart spec voice) */
+  --font-sans: "Familjen Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Chivo Mono Variable", ui-monospace, SFMono-Regular, monospace;
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-elevated: var(--surface-elevated);
@@ -36,6 +41,8 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-stamp: var(--stamp);
+  --color-stamp-foreground: var(--stamp-foreground);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
 }
@@ -45,21 +52,23 @@ body {
   margin: 0;
   min-width: 300px;
   min-height: 100vh;
-  font-family: "Space Grotesk", sans-serif !important;
+  font-family: var(--font-sans) !important;
+  letter-spacing: -0.01em;
+  font-kerning: normal;
   text-transform: lowercase !important;
   color: var(--foreground);
   background-color: var(--background);
   background-image:
-    linear-gradient(128deg, rgba(255, 253, 248, 0.58) 0%, rgba(255, 253, 248, 0) 26%, rgba(120, 108, 88, 0.08) 44%, rgba(255, 253, 248, 0.36) 62%, rgba(120, 108, 88, 0.06) 80%, rgba(255, 253, 248, 0.45) 100%),
-    linear-gradient(38deg, rgba(112, 101, 82, 0.07) 0%, rgba(255, 253, 248, 0.32) 34%, rgba(112, 101, 82, 0.06) 58%, rgba(255, 253, 248, 0.4) 84%, rgba(112, 101, 82, 0.05) 100%),
-    radial-gradient(ellipse at 18% 12%, rgba(255, 254, 250, 0.65), transparent 56%),
-    radial-gradient(ellipse at 86% 78%, rgba(132, 118, 96, 0.11), transparent 58%);
+    linear-gradient(128deg, rgba(255, 253, 248, 0.7) 0%, rgba(255, 253, 248, 0) 26%, rgba(156, 144, 124, 0.055) 44%, rgba(255, 253, 248, 0.48) 62%, rgba(156, 144, 124, 0.042) 80%, rgba(255, 253, 248, 0.56) 100%),
+    linear-gradient(38deg, rgba(152, 140, 120, 0.048) 0%, rgba(255, 253, 248, 0.46) 34%, rgba(152, 140, 120, 0.042) 58%, rgba(255, 253, 248, 0.5) 84%, rgba(152, 140, 120, 0.036) 100%),
+    radial-gradient(ellipse at 18% 12%, rgba(255, 253, 248, 0.76), transparent 56%),
+    radial-gradient(ellipse at 86% 78%, rgba(162, 150, 130, 0.068), transparent 58%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* Tactile crumpled archival paper relief + cotton rag tooth */
+/* Tactile crumpled white archival paper relief + cotton rag tooth */
 body::before,
 body::after {
   content: "";
@@ -73,7 +82,7 @@ body::before {
   background-image: var(--paper-creases);
   background-size: 520px 520px;
   mix-blend-mode: multiply;
-  opacity: 0.42;
+  opacity: 0.27;
 }
 
 body::after {
@@ -81,7 +90,7 @@ body::after {
   background-image: var(--paper-grain);
   background-size: 220px 220px;
   mix-blend-mode: multiply;
-  opacity: 0.075;
+  opacity: 0.052;
 }
 
 #root {
@@ -96,8 +105,8 @@ body::after {
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid rgba(24, 22, 19, 0.14);
-  background: rgba(243, 239, 230, 0.88);
+  border-bottom: 1px solid rgba(26, 25, 23, 0.1);
+  background: rgba(248, 244, 236, 0.91);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   overflow: hidden;
@@ -127,6 +136,29 @@ body::after {
   background: var(--foreground);
 }
 
+/* Hairline vertical dividers echo a printed garment archive index */
+.archive-tab + .archive-tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 28%;
+  bottom: 28%;
+  width: 1px;
+  background: rgba(26, 25, 23, 0.08);
+  pointer-events: none;
+}
+
+.archive-nav-indicator::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1.5px;
+  width: 4px;
+  height: 2px;
+  transform: translateX(-50%);
+  background: var(--stamp);
+}
+
 .archive-tab {
   position: relative;
   z-index: 1;
@@ -143,7 +175,7 @@ body::after {
   color: var(--muted);
   font-size: clamp(11px, 3.2vw, 13px);
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -158,7 +190,7 @@ body::after {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: rgba(24, 22, 19, 0.055);
+  background: rgba(26, 25, 23, 0.04);
   transform: scaleY(0);
   transform-origin: bottom center;
   opacity: 0;
@@ -179,7 +211,7 @@ body::after {
 .archive-tab[aria-current="page"]::before {
   transform: scaleY(1);
   opacity: 1;
-  background: rgba(24, 22, 19, 0.065);
+  background: rgba(26, 25, 23, 0.048);
   transition: opacity 150ms ease;
 }
 
@@ -211,7 +243,7 @@ body::after {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: rgba(24, 22, 19, 0.06);
+  background: rgba(26, 25, 23, 0.045);
   transform: scaleY(0);
   transform-origin: bottom center;
   opacity: 0;
@@ -226,6 +258,212 @@ body::after {
   transition:
     transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 320ms ease;
+}
+
+.archive-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+/* Primary solid-ink action button with subtle tactile mechanical press */
+.archive-cta {
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 90ms ease;
+}
+
+.archive-cta:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+/* Signature Klozt 4-corner viewfinder crop brackets echoing the extension icon */
+.archive-frame {
+  position: relative;
+  border: 1px solid rgba(26, 25, 23, 0.14);
+  background-color: rgba(251, 249, 244, 0.88);
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.72);
+}
+
+.archive-frame::before,
+.archive-frame::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.62;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.archive-frame::before {
+  background:
+    linear-gradient(var(--foreground), var(--foreground)) 0 0 / 8px 1.5px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 0 0 / 1.5px 8px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 100% 0 / 8px 1.5px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 100% 0 / 1.5px 8px no-repeat;
+}
+
+.archive-frame::after {
+  background:
+    linear-gradient(var(--foreground), var(--foreground)) 0 100% / 8px 1.5px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 0 100% / 1.5px 8px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 100% 100% / 8px 1.5px no-repeat,
+    linear-gradient(var(--foreground), var(--foreground)) 100% 100% / 1.5px 8px no-repeat;
+}
+
+.archive-frame:hover::before,
+.archive-frame:hover::after,
+.archive-frame:focus-within::before,
+.archive-frame:focus-within::after {
+  opacity: 1;
+}
+
+/* Joined hairline specification switch-bank (distinct visual weight from solid primary CTAs) */
+.archive-rail {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  background-color: rgba(251, 249, 244, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.65);
+}
+
+.archive-rail-grid {
+  display: grid;
+  border: 1px solid var(--border);
+  background-color: rgba(251, 249, 244, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.65);
+}
+
+/* Multi-row hairline switch matrix (crisp 1px interior gridlines in both axes) */
+.archive-rail-matrix {
+  display: grid;
+  gap: 1px;
+  border: 1px solid var(--border);
+  background-color: var(--border);
+}
+
+.archive-rail-matrix > .archive-rail-btn {
+  border-left: 0 !important;
+  background-color: rgba(251, 249, 244, 0.93);
+}
+
+.archive-rail-matrix > .archive-rail-btn:hover:not(:disabled) {
+  background-color: #f2ede3;
+}
+
+.archive-rail-matrix > .archive-rail-btn[aria-pressed="true"],
+.archive-rail-matrix > .archive-rail-btn[aria-selected="true"] {
+  background-color: #eae4d8;
+}
+
+.archive-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  cursor: pointer;
+}
+
+.archive-rail-btn + .archive-rail-btn {
+  border-left: 1px solid var(--border);
+}
+
+.archive-rail-btn:hover:not(:disabled) {
+  color: var(--foreground);
+  background-color: rgba(26, 25, 23, 0.035);
+}
+
+.archive-rail-btn[aria-pressed="true"],
+.archive-rail-btn[aria-selected="true"] {
+  color: var(--foreground);
+  font-weight: 600;
+  background-color: rgba(26, 25, 23, 0.075);
+}
+
+.archive-rail-btn[aria-pressed="true"]::after,
+.archive-rail-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--foreground);
+}
+
+/* Woven garment care-tag callout (recommended size & specimen label) */
+.archive-tag {
+  position: relative;
+  border: 1px solid rgba(26, 25, 23, 0.22);
+  background-color: rgba(251, 249, 244, 0.9);
+  outline: 1px dashed rgba(26, 25, 23, 0.14);
+  outline-offset: -4px;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.78);
+}
+
+/* Architectural 0px square checkbox replacing Chromium default rounded checkboxes */
+.archive-check {
+  appearance: none;
+  -webkit-appearance: none;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid rgba(26, 25, 23, 0.42);
+  border-radius: 0;
+  background-color: rgba(251, 249, 244, 0.86);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.archive-check:hover {
+  border-color: var(--foreground);
+}
+
+.archive-check:focus-visible {
+  outline: 1px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+.archive-check:checked {
+  border-color: var(--foreground);
+  background-color: var(--foreground);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.4 6.2L4.9 8.7L9.6 3.5' stroke='%23FBF9F4' stroke-width='1.55' stroke-linecap='square'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+}
+
+/* Crisp mechanical ink-beam loading indicator (replaces generic pulse) */
+@keyframes archiveScanSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.archive-scanline {
+  position: relative;
+  overflow: hidden;
+  background: rgba(26, 25, 23, 0.12);
+}
+
+.archive-scanline::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: var(--foreground);
+  animation: archiveScanSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 /* Gentle panel transition when switching tabs */
@@ -249,23 +487,32 @@ body::after {
   .archive-tab,
   .archive-tab::before,
   .archive-btn,
-  .archive-btn::before {
+  .archive-btn::before,
+  .archive-cta,
+  .archive-frame::before,
+  .archive-frame::after,
+  .archive-rail-btn,
+  .archive-check {
     transition: none;
   }
-  .archive-panel {
+  .archive-panel,
+  .archive-scanline::after {
     animation: none;
   }
 }
 
 /* Flat quiet archival paper surface for media/inset zones */
 .archive-sheet {
-  background-color: rgba(247, 244, 236, 0.72);
+  background-color: rgba(251, 249, 244, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 253, 248, 0.72);
 }
 
 code,
 pre,
 .font-mono {
-  font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace !important;
+  font-family: var(--font-mono) !important;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
 }
 
 button,
@@ -290,20 +537,20 @@ option {
 }
 
 *::-webkit-scrollbar-track {
-  background: rgba(24, 22, 19, 0.05);
+  background: rgba(26, 25, 23, 0.035);
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(24, 22, 19, 0.58);
+  background: rgba(26, 25, 23, 0.4);
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(24, 22, 19, 0.85);
+  background: rgba(26, 25, 23, 0.68);
 }
 
 *::-webkit-scrollbar-thumb:active {
-  background: #181613;
+  background: #1A1917;
 }
 
 *::-webkit-scrollbar-corner {

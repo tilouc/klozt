@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   DEFAULT_SETTINGS,
   formatShortcutFromEvent,
+  LANGUAGES,
   matchesShortcutEvent,
   normalizeShortcutString,
   sanitizeSettings,
@@ -50,19 +51,39 @@ test("matchesShortcutEvent matches exact modifier + key combos and rejects disab
   assert.equal(matchesShortcutEvent(evt, "off"), false);
 });
 
-test("sanitizeSettings validates allowed enums and EN/FR translations share identical keys", () => {
-  const clean = sanitizeSettings({ language: "fr", currency: "usd", sizeSystem: "uk", autoScan: true });
-  assert.equal(clean.language, "fr");
-  assert.equal(clean.currency, "usd");
-  assert.equal(clean.sizeSystem, "uk");
-  assert.equal(clean.autoScan, true);
+test("sanitizeSettings validates all 9 fashion languages and all locales share identical humanized keys", () => {
+  const expectedLangs = ["en", "fr", "es", "de", "it", "pt", "ja", "ko", "zh"];
+  assert.deepEqual(LANGUAGES.map((l) => l.id), expectedLangs);
+
+  for (const lang of expectedLangs) {
+    const clean = sanitizeSettings({ language: lang, currency: "usd", sizeSystem: "uk", autoScan: true, pageTrigger: true });
+    assert.equal(clean.language, lang);
+    assert.equal(clean.currency, "usd");
+    assert.equal(clean.sizeSystem, "uk");
+    assert.equal(clean.autoScan, true);
+    assert.equal(clean.pageTrigger, true);
+  }
 
   const fallback = sanitizeSettings({ language: "xx", currency: "btc", sizeSystem: "mars" });
   assert.deepEqual(fallback, DEFAULT_SETTINGS);
 
   const enKeys = Object.keys(TRANSLATIONS.en).sort();
-  const frKeys = Object.keys(TRANSLATIONS.fr).sort();
-  assert.deepEqual(frKeys, enKeys);
+  for (const lang of expectedLangs) {
+    const dict = TRANSLATIONS[lang];
+    assert.ok(dict, `missing dictionary for ${lang}`);
+    assert.deepEqual(Object.keys(dict).sort(), enKeys, `key mismatch for ${lang}`);
+    for (const [key, value] of Object.entries(dict)) {
+      assert.equal(typeof value, "string", `${lang}.${key} must be string`);
+      assert.ok(value.trim().length > 0, `${lang}.${key} must be non-empty`);
+      assert.equal(value.includes("—"), false, `${lang}.${key} should not contain em-dash AI slop`);
+    }
+  }
+
   assert.equal(t("fr", "nav.search"), "chercher");
   assert.equal(t("en", "nav.search"), "search");
+  assert.equal(t("ja", "nav.search"), "探す");
+  assert.equal(t("ko", "cat.shoes"), "신발");
+  assert.equal(t("zh", "scan.recommendedSize"), "推荐尺码");
+  assert.equal(t("en", "search.resultsCount", { count: 14 }), "14 found.");
+  assert.equal(t("fr", "klozt.tryingOnStep", { step: 2, total: 3 }), "essayage 2/3...");
 });

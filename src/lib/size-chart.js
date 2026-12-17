@@ -2,6 +2,8 @@
 // hydration-JSON extraction, fit-note extraction, and brand/category reference
 // charts. zero DOM or chrome API dependencies so every rule is unit-tested.
 
+import { applyFitAdjustment, normalizeFitPreference } from "./fit-engine.js";
+
 const FOOTWEAR_RE =
   /\b(sneaker|sneakers|shoe|shoes|trainer|trainers|boot|boots|loafer|loafers|mule|mules|sandal|sandals|slide|slides|cleat|cleats|runner|runners|basket|baskets|chaussure|chaussures|jordan|lebron|dunk|air\s+max|air\s+force|yeezy|samba|gazelle|gel-?kayano|xt-?6|550|990|2002r|campus\s+00|af1|kobe|kd\s*\d+|vomero|pegasus|ultraboost|stan\s+smith)\b/i;
 
@@ -681,14 +683,62 @@ function matchAvailableSize(candidates, availableSizes = []) {
  * biometric profile + extracted size chart / available sizes. Used cleanly when
  * no external LLM key is active so scanning never fails with HTTP 401.
  */
+/**
+ * converts a measured foot length in cm (e.g. 27.5 cm) to an approximate EU shoe size
+ * using the standard footwear reference table when a chart lacks a cm/in length column.
+ */
+export function footLengthCmToEu(footLengthCm) {
+  const cm = Number(String(footLengthCm ?? "").replace(",", "."));
+  if (!Number.isFinite(cm) || cm < 14 || cm > 40) return 0;
+  let bestEu = 0;
+  let bestDiff = Infinity;
+  for (const row of NIKE_FOOTWEAR_ROWS) {
+    const rowCm = parseCellMidpoint(row[3]);
+    const rowEu = parseCellMidpoint(row[2]);
+    if (rowCm == null || rowEu == null) continue;
+    const diff = Math.abs(rowCm - cm);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestEu = rowEu;
+    }
+  }
+  return bestEu || Math.round((cm + 1.5) * 1.5);
+}
+
 export function recommendSizeLocally(productInfo = {}, userProfile = {}, preferences = {}) {
   const heightCm = Number(userProfile?.heightCm) || 0;
   const weightKg = Number(userProfile?.weightKg) || 0;
+  const footLengthCm = Number(String(userProfile?.footLengthCm ?? "").replace(",", ".")) || 0;
   const shoeSizeEu = Number(userProfile?.shoeSizeEu) || 0;
   const sizeSystem = String(preferences?.sizeSystem || "eu").toLowerCase();
+  const language = String(preferences?.language || "en").toLowerCase();
+  const fitPreference = normalizeFitPreference(preferences?.fitPreference ?? userProfile?.fitPreference);
   const category = productInfo?.category || detectProductCategory(productInfo?.title, productInfo?.description, productInfo?.url);
   const brandHint = productInfo?.brandHint || detectBrandHint(productInfo?.title, productInfo?.url);
   const availableSizes = Array.isArray(productInfo?.availableSizes) ? productInfo.availableSizes : [];
+
+  const finalize = (rawBase, source) => {
+    if (!rawBase) return null;
+    const fit = applyFitAdjustment({
+      baseSize: String(rawBase).toLowerCase(),
+      category,
+      title: productInfo?.title || "",
+      brandHint,
+      fitNotes: productInfo?.fitNotes || [],
+      fitPreference,
+      availableSizes,
+      language,
+    });
+    return {
+      recommendedSize: fit.recommendedSize,
+      baseSize: fit.baseSize,
+      fitReason: fit.fitReason,
+      offsetSteps: fit.offsetSteps,
+      ruleId: fit.ruleId,
+      summary: fit.fitReason || "",
+      source,
+    };
+  };
 
   const chart = productInfo?.sizeChart?.rows?.length
     ? productInfo.sizeChart
@@ -697,42 +747,72 @@ export function recommendSizeLocally(productInfo = {}, userProfile = {}, prefere
   const rows = chart?.rows || [];
 
   if (category === "footwear") {
-    if (!shoeSizeEu) return null;
+    if (!footLengthCm && !shoeSizeEu) return null;
+    const cmCol = headers.findIndex((h) => /\b(cm|jp|mondo|mondopoint|heel\s*to\s*toe|foot|pied|length|longueur|mm)\b/.test(h));
     const euCol = headers.findIndex((h) => /\b(eu|eur|europe|fr)\b/.test(h));
     const usCol = headers.findIndex((h) => /\bus\b/.test(h));
     const ukCol = headers.findIndex((h) => /\buk\b/.test(h));
 
     let bestRow = null;
     let bestDiff = Infinity;
-    if (euCol >= 0) {
+
+    // 1. Direct biometric foot-length matching against chart's cm / inches / mm column (most accurate)
+    if (footLengthCm > 0 && cmCol >= 0) {
+      const lengthHeader = headers[cmCol] || "";
+      const headerIndicatesInches = /\b(in|inch|inches)\b/.test(lengthHeader);
+      const headerIndicatesMm = /\bmm\b/.test(lengthHeader);
+
       for (const row of rows) {
-        const val = parseCellMidpoint(row[euCol]);
+        const val = parseCellMidpoint(row[cmCol]);
         if (val == null) continue;
-        const diff = Math.abs(val - shoeSizeEu);
+        const isInches = headerIndicatesInches || (val >= 6 && val <= 16);
+        const isMm = headerIndicatesMm || val >= 140;
+        const rowCm = isInches ? val * 2.54 : isMm ? val / 10 : val;
+        // slightly penalize undersizing so a 27.6cm foot leans to 28.0cm rather than painfully tight 27.0cm
+        const signed = rowCm - footLengthCm;
+        const diff = signed < -0.15 ? Math.abs(signed) + 0.25 : Math.abs(signed);
         if (diff < bestDiff) {
           bestDiff = diff;
           bestRow = row;
         }
       }
+      if (bestDiff > 2.2) {
+        bestRow = null;
+        bestDiff = Infinity;
+      }
     }
 
-    if (bestRow && bestDiff <= 2) {
+    // 2. Fallback to EU column (from legacy shoeSizeEu or converted footLengthCm)
+    const effectiveEu = shoeSizeEu || (footLengthCm > 0 ? footLengthCmToEu(footLengthCm) : 0);
+    if (!bestRow && effectiveEu > 0 && euCol >= 0) {
+      for (const row of rows) {
+        const val = parseCellMidpoint(row[euCol]);
+        if (val == null) continue;
+        const diff = Math.abs(val - effectiveEu);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestRow = row;
+        }
+      }
+      if (bestDiff > 2) bestRow = null;
+    }
+
+    if (bestRow) {
       const prefCol = sizeSystem === "us" ? usCol : sizeSystem === "uk" ? ukCol : euCol;
       const orderedCols = [prefCol, usCol, euCol, ukCol, 0].filter((idx, i, arr) => idx >= 0 && arr.indexOf(idx) === i);
       const candidates = orderedCols.map((idx) => bestRow[idx]).filter(Boolean);
       const matched = matchAvailableSize(candidates, availableSizes);
       const chosen = matched || candidates[0];
       if (chosen) {
-        return { recommendedSize: String(chosen).toLowerCase(), summary: "", source: "local-chart" };
+        return finalize(chosen, "local-chart");
       }
     }
 
-    const directFallback = matchAvailableSize([`eu ${shoeSizeEu}`, String(shoeSizeEu)], availableSizes);
-    return {
-      recommendedSize: directFallback || `eu ${shoeSizeEu}`,
-      summary: "",
-      source: "local-profile",
-    };
+    if (effectiveEu > 0) {
+      const directFallback = matchAvailableSize([`eu ${effectiveEu}`, String(effectiveEu)], availableSizes);
+      return finalize(directFallback || `eu ${effectiveEu}`, "local-profile");
+    }
+    return null;
   }
 
   if (!heightCm && !weightKg) return null;
@@ -763,7 +843,7 @@ export function recommendSizeLocally(productInfo = {}, userProfile = {}, prefere
       ? [bestRow[0], bestRow[1], bestRow[2]].filter(Boolean)
       : [`w${Math.round(waistIn)}`, String(Math.round(waistIn))];
     const chosen = matchAvailableSize(candidates, availableSizes) || candidates[0];
-    return chosen ? { recommendedSize: String(chosen).toLowerCase(), summary: "", source: "local-chart" } : null;
+    return finalize(chosen, "local-chart");
   }
 
   // tops / outerwear / general apparel
@@ -820,5 +900,5 @@ export function recommendSizeLocally(productInfo = {}, userProfile = {}, prefere
 
   const candidates = bestRow ? [bestRow[0], bestRow[1], heightBucket].filter(Boolean) : [heightBucket];
   const chosen = matchAvailableSize(candidates, availableSizes) || candidates[0];
-  return chosen ? { recommendedSize: String(chosen).toLowerCase(), summary: "", source: "local-chart" } : null;
+  return finalize(chosen, "local-chart");
 }

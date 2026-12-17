@@ -8,9 +8,13 @@ import {
   insertVaultItem,
   isSupabaseConfigured,
   promoteVaultSuggestion,
+  readCachedProfileSnapshot,
+  readCachedVaultSnapshot,
   saveUserProfile,
   supabase,
+  writeCachedVaultSnapshot,
 } from "../lib/supabase.js";
+import { resetProxyAuthState } from "../services/anthropic.js";
 
 export function useAnonymousAuth() {
   const [session, setSession] = useState(null);
@@ -27,6 +31,7 @@ export function useAnonymousAuth() {
     setError("");
     try {
       const activeSession = await ensureAnonymousSession();
+      resetProxyAuthState();
       setSession(activeSession);
     } catch (authError) {
       setError(authError?.message || "could not establish anonymous supabase session.");
@@ -55,7 +60,10 @@ export function useAnonymousAuth() {
         if (mounted) setLoading(false);
       });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
+        resetProxyAuthState();
+      }
       if (mounted) setSession(nextSession);
     });
 
@@ -75,8 +83,8 @@ export function useAnonymousAuth() {
 }
 
 export function useProfile(userId) {
-  const [profile, setProfile] = useState({ ...DEFAULT_PROFILE });
-  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState(() => readCachedProfileSnapshot(userId) || { ...DEFAULT_PROFILE });
+  const [loading, setLoading] = useState(() => Boolean(userId && !readCachedProfileSnapshot(userId)));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -88,7 +96,7 @@ export function useProfile(userId) {
     setLoading(true);
     setError("");
     try {
-      const loaded = await fetchUserProfile(userId);
+      const loaded = await fetchUserProfile(userId, { force: true });
       setProfile(loaded);
       return loaded;
     } catch (fetchError) {
@@ -106,14 +114,21 @@ export function useProfile(userId) {
       return undefined;
     }
 
-    setLoading(true);
+    // Stale-while-revalidate: hydrate instantly from cached snapshot (<2ms), then revalidate silently
+    const snap = readCachedProfileSnapshot(userId);
+    if (snap) {
+      setProfile(snap);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError("");
     fetchUserProfile(userId)
       .then((loaded) => {
         if (mounted) setProfile(loaded);
       })
       .catch((fetchError) => {
-        if (mounted) setError(fetchError?.message || "could not load profile from supabase.");
+        if (mounted && !snap) setError(fetchError?.message || "could not load profile from supabase.");
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -153,8 +168,8 @@ export function useProfile(userId) {
 }
 
 export function useVault(userId) {
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState(() => readCachedVaultSnapshot(userId) || []);
+  const [loading, setLoading] = useState(() => Boolean(userId && !readCachedVaultSnapshot(userId)));
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
@@ -183,14 +198,20 @@ export function useVault(userId) {
       return undefined;
     }
 
-    setLoading(true);
+    const snap = readCachedVaultSnapshot(userId);
+    if (snap) {
+      setItems(snap);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError("");
     fetchVaultItems(userId)
       .then((loaded) => {
         if (mounted) setItems(loaded);
       })
       .catch((fetchError) => {
-        if (mounted) setError(fetchError?.message || "could not load vault items from supabase.");
+        if (mounted && !snap) setError(fetchError?.message || "could not load vault items from supabase.");
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -204,22 +225,32 @@ export function useVault(userId) {
   const addItem = useCallback(async (item) => {
     if (!userId) throw new Error("no active user session.");
     const inserted = await insertVaultItem(userId, item);
-    setItems((current) => [inserted, ...current]);
+    setItems((current) => {
+      const next = [inserted, ...current];
+      writeCachedVaultSnapshot(userId, next);
+      return next;
+    });
     return inserted;
   }, [userId]);
 
   const removeItem = useCallback(async (itemId) => {
     if (!userId) throw new Error("no active user session.");
     await deleteVaultItem(userId, itemId);
-    setItems((current) => current.filter((item) => item.id !== itemId));
+    setItems((current) => {
+      const next = current.filter((item) => item.id !== itemId);
+      writeCachedVaultSnapshot(userId, next);
+      return next;
+    });
   }, [userId]);
 
   const promoteSuggestion = useCallback(async (itemId) => {
     if (!userId) throw new Error("no active user session.");
     await promoteVaultSuggestion(userId, itemId);
-    setItems((current) =>
-      current.map((item) => (item.id === itemId ? { ...item, isSuggestion: false } : item)),
-    );
+    setItems((current) => {
+      const next = current.map((item) => (item.id === itemId ? { ...item, isSuggestion: false } : item));
+      writeCachedVaultSnapshot(userId, next);
+      return next;
+    });
   }, [userId]);
 
   const stylistPicks = useMemo(() => items.filter((item) => item.isSuggestion), [items]);

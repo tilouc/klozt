@@ -1,22 +1,22 @@
 # klozt
 
-ai virtual try-on, sizing, and multi-store fashion search in chrome's side panel.
+try clothes on, check your size, and search across fashion stores from chrome's side panel.
 
 ## what it does
 
-- **scan** — reads any product page (or lets you click/drag any photo on screen), extracts all sizes and size charts, puts your avatar preview first, and saves pieces to your wardrobe.
-- **klozt** — keeps your avatar locked at the top (`2d` and `3d` preview) while your image-only wardrobe catalogue scrolls below. tap any piece to try it on, or pick straight from the page.
-- **search** — searches across `stockx` and `goat`, plus quick-add stores (`grailed`, `farfetch`, `depop`, `nike`) or any custom domain (e.g. `vinted.com`), with budget filters and voice input.
-- **settings** — body measurements and avatar photo at the top, followed by language (`en` / `fr`), currency (`€` / `$` / `£`), size system (`eu` / `us` / `uk`), auto-scan, custom shortcuts, and cache clear.
+- **scan**: reads the piece you are looking at (or lets you click or crop any photo on screen), pulls available sizes and size charts, suggests your fit, and lets you save it to your klozt.
+- **klozt**: keeps your photo pinned at the top (`2d` and `3d` view) while your wardrobe scrolls below by category (`tops`, `bottoms`, `shoes`, `accessories`). tap any piece to try it on, or layer up to 3 pieces together.
+- **search**: searches `stockx`, `goat`, `grailed`, `farfetch`, `depop`, `vinted`, `ssense`, `nike`, `zara`, or any store you add, with size and budget filters, per-page controls, and price watches.
+- **settings**: your measurements and photo at the top, plus language (`english`, `français`, `español`, `deutsch`, `italiano`, `português`, `日本語`, `한국어`, `中文`), currency (`€` / `$` / `£`), size system (`eu` / `us` / `uk`), auto-scan, shortcuts, and cache clear.
 
 ## shortcuts
 
-customizable in **settings → commands** or `chrome://extensions/shortcuts`.
+edit them in **settings → shortcuts** or `chrome://extensions/shortcuts`.
 
 | action | default |
 | --- | --- |
-| scan current page | `alt+shift+k` |
-| pick photo or crop | `alt+shift+g` |
+| scan page | `alt+shift+k` |
+| pick or crop a piece | `alt+shift+g` |
 | cancel pick | `esc` |
 
 ## setup

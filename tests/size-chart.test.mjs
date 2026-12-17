@@ -8,6 +8,7 @@ import {
   extractFitNotesFromText,
   extractSizeChartFromJsonObject,
   extractSizeTokenFromLabel,
+  footLengthCmToEu,
   formatSizeChart,
   isSizeChartTableData,
   isValidSizeToken,
@@ -256,7 +257,20 @@ test("recommendSizeLocally computes footwear and apparel sizes from profile and 
     ],
     { source: "size-guide-link" },
   );
-  const shoeRec = recommendSizeLocally(
+  const dunkRec = recommendSizeLocally(
+    {
+      title: "Nike Dunk Low Retro Sneaker",
+      category: "footwear",
+      sizeChart: shoeChart,
+      availableSizes: ["13.5 women/12 men", "10", "10.5", "11", "12"],
+    },
+    { heightCm: 200, shoeSizeEu: 45 },
+    { sizeSystem: "us" },
+  );
+  assert.equal(dunkRec?.recommendedSize, "11");
+
+  // AF1 runs 0.5 big -> fit engine shifts US 11 down to 10.5 with micro-reason
+  const af1Rec = recommendSizeLocally(
     {
       title: "Nike Air Force 1 '07 Sneaker",
       category: "footwear",
@@ -266,7 +280,8 @@ test("recommendSizeLocally computes footwear and apparel sizes from profile and 
     { heightCm: 200, shoeSizeEu: 45 },
     { sizeSystem: "us" },
   );
-  assert.equal(shoeRec?.recommendedSize, "11");
+  assert.equal(af1Rec?.recommendedSize, "10.5");
+  assert.equal(af1Rec?.fitReason, "runs 0.5 big");
 
   const topRec = recommendSizeLocally(
     {
@@ -280,4 +295,43 @@ test("recommendSizeLocally computes footwear and apparel sizes from profile and 
   assert.ok(topRec?.recommendedSize === "xl" || topRec?.recommendedSize === "xxl");
 
   assert.equal(recommendSizeLocally({ title: "Nike Air Force 1", category: "footwear" }, {}), null);
+});
+
+test("recommendSizeLocally matches footwear directly from footLengthCm against cm and inch size charts", () => {
+  assert.equal(footLengthCmToEu(28.0), 44);
+  assert.equal(footLengthCmToEu(27.5), 43);
+
+  // Direct cm chart matching (Nike standard chart)
+  const nikeFromCm = recommendSizeLocally(
+    {
+      title: "Nike Air Max Goadome Low Black",
+      category: "footwear",
+      availableSizes: ["8", "8.5", "9", "9.5", "10", "10.5", "11"],
+    },
+    { footLengthCm: 28.0 },
+    { sizeSystem: "us" },
+  );
+  assert.equal(nikeFromCm?.recommendedSize, "10");
+
+  // Direct inch ("Heel to Toe (in)") chart matching: 28.0 cm = 11.02 in -> US 11 row
+  const inchChart = formatSizeChart(
+    ["US", "UK", "EU", "Heel to Toe (in)"],
+    [
+      ["10", "9", "44", "10.6"],
+      ["11", "10", "45", "11.0"],
+      ["12", "11", "46", "11.4"],
+    ],
+    { source: "dom-table" },
+  );
+  const fromInches = recommendSizeLocally(
+    {
+      title: "Nike Dunk Low Retro",
+      category: "footwear",
+      sizeChart: inchChart,
+      availableSizes: ["10", "10.5", "11", "12"],
+    },
+    { footLengthCm: 28.0 },
+    { sizeSystem: "us" },
+  );
+  assert.equal(fromInches?.recommendedSize, "11");
 });

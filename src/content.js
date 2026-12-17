@@ -4,7 +4,17 @@ import {
   scoreGarmentImageCandidate,
   scoreSizeCandidate,
 } from "./lib/spatial.js";
-import { parsePrice } from "./lib/hunter.js";
+import { isSafeSizeGuidePath } from "./lib/url-safety.js";
+import {
+  detectPageGate,
+  detectStoreFromHost,
+  extractOfferPrice,
+  getStoreExtractor,
+  normalizeCurrency,
+  parseCondition,
+  parsePrice,
+  parseSizeLabel,
+} from "./lib/hunter.js";
 import {
   DEFAULT_COMMANDS,
   matchesShortcutEvent,
@@ -36,8 +46,9 @@ import {
 // idempotent guard (safe under programmatic re-injection on extension reload)
 // ---------------------------------------------------------------------------
 
-if (!window.__kloztContentLoaded) {
-  window.__kloztContentLoaded = true;
+const currentRuntimeId = typeof chrome !== "undefined" ? chrome.runtime?.id || "local" : "local";
+if (window.__kloztRuntimeId !== currentRuntimeId) {
+  window.__kloztRuntimeId = currentRuntimeId;
   initKloztContent();
 }
 
@@ -685,9 +696,12 @@ function initKloztContent() {
     const base = extractProductInfoSync();
     lastScannedRoute = { url: window.location.href, title: base.title };
     const sizingMeta = await extractAutomaticSizeChart(base, { allowModalPeek: true });
+    const price = extractProductPrice();
     return {
       ...base,
       ...sizingMeta,
+      priceValue: price?.amount ?? null,
+      currency: price?.currency ?? null,
     };
   }
 
@@ -1189,6 +1203,9 @@ function initKloztContent() {
     if (parsed.origin !== window.location.origin || !/^https?:$/.test(parsed.protocol)) {
       return null;
     }
+    if (!isSafeSizeGuidePath(parsed.pathname)) {
+      return null;
+    }
     try {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 2400);
@@ -1197,6 +1214,18 @@ function initKloztContent() {
         signal: controller.signal,
       }).finally(() => clearTimeout(timeoutId));
       if (!res.ok) return null;
+      if (res.url) {
+        try {
+          const finalUrl = new URL(res.url);
+          if (finalUrl.origin !== window.location.origin || !isSafeSizeGuidePath(finalUrl.pathname)) {
+            return null;
+          }
+        } catch {
+          return null;
+        }
+      }
+      const contentLength = Number(res.headers.get("content-length") || 0);
+      if (Number.isFinite(contentLength) && contentLength > 1_600_000) return null;
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
       const rawBody = await res.text();
       if (!rawBody || rawBody.length > 1_600_000) return null;
@@ -1759,10 +1788,10 @@ function initKloztContent() {
       .klozt-halo {
         position: fixed;
         box-sizing: border-box;
-        border: 1.5px solid #181613;
+        border: 1.5px solid #1a1917;
         border-radius: 2px;
-        background: rgba(24, 22, 19, 0.06);
-        box-shadow: 0 0 0 1px rgba(247, 244, 236, 0.9);
+        background: rgba(26, 25, 23, 0.05);
+        box-shadow: 0 0 0 1px rgba(251, 249, 244, 0.94);
         transition: border-color 140ms ease, background 140ms ease;
       }
       @keyframes kloztGuidePulse {
@@ -1770,15 +1799,15 @@ function initKloztContent() {
         50% { opacity: 0.45; }
       }
       .klozt-halo[data-kind="guide"] {
-        border: 1.5px solid #181613;
-        background: rgba(24, 22, 19, 0.05);
-        box-shadow: 0 0 0 1px rgba(247, 244, 236, 0.9);
+        border: 1.5px solid #1a1917;
+        background: rgba(26, 25, 23, 0.04);
+        box-shadow: 0 0 0 1px rgba(251, 249, 244, 0.94);
         animation: kloztGuidePulse 1.4s ease-in-out infinite;
       }
       .klozt-halo[data-flash="true"] {
         border-color: #256139;
         background: rgba(37, 97, 57, 0.12);
-        box-shadow: 0 0 0 1px rgba(247, 244, 236, 0.9);
+        box-shadow: 0 0 0 1px rgba(251, 249, 244, 0.94);
       }
       .klozt-pill {
         position: absolute;
@@ -1789,8 +1818,8 @@ function initKloztContent() {
         gap: 5px;
         padding: 2px 6px;
         border-radius: 2px;
-        background: #181613;
-        color: #f7f4ec;
+        background: #1a1917;
+        color: #fbf9f4;
         font: 500 10px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
         letter-spacing: 0.01em;
         text-transform: lowercase;
@@ -1810,9 +1839,9 @@ function initKloztContent() {
       .klozt-kbd {
         padding: 0 3px;
         border-radius: 1px;
-        border: 1px solid rgba(247, 244, 236, 0.28);
-        background: rgba(247, 244, 236, 0.12);
-        color: #f7f4ec;
+        border: 1px solid rgba(251, 249, 244, 0.28);
+        background: rgba(251, 249, 244, 0.14);
+        color: #fbf9f4;
         font-size: 9px;
       }
       .klozt-toast {
@@ -1826,12 +1855,12 @@ function initKloztContent() {
         gap: 7px;
         padding: 7px 12px;
         border-radius: 2px;
-        background: #f7f4ec;
-        border: 1px solid #181613;
-        color: #181613;
+        background: #fbf9f4;
+        border: 1px solid #1a1917;
+        color: #1a1917;
         font: 500 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
         text-transform: lowercase;
-        box-shadow: 0 10px 28px rgba(24, 22, 19, 0.22);
+        box-shadow: 0 8px 24px rgba(26, 25, 23, 0.14);
       }
       .klozt-toast[data-visible="true"] {
         display: inline-flex;
@@ -1846,7 +1875,7 @@ function initKloztContent() {
         width: 6px;
         height: 6px;
         border-radius: 999px;
-        background: #181613;
+        background: #1a1917;
       }
       .klozt-toast[data-tone="good"] .klozt-toast-dot {
         background: #256139;
@@ -1935,6 +1964,123 @@ function initKloztContent() {
   }
 
   let activeCommands = { ...DEFAULT_COMMANDS };
+  let pageTriggerEnabled = false;
+  let pageTriggerDismissed = false;
+  const PAGE_TRIGGER_HOST_ID = "klozt-page-trigger";
+
+  function removePageTrigger() {
+    document.getElementById(PAGE_TRIGGER_HOST_ID)?.remove();
+  }
+
+  function isLikelyProductPage() {
+    if (!document.body) return false;
+    const ogType = document.querySelector('meta[property="og:type"]')?.getAttribute("content") || "";
+    if (/product/i.test(ogType)) return true;
+    if (document.querySelector('meta[property="product:price:amount"], meta[property="og:price:amount"]')) return true;
+    const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const s of scripts) {
+      if (/"@type"\s*:\s*"Product"/i.test(s.textContent || "")) return true;
+    }
+    const price = extractProductPrice();
+    const hasSize = Boolean(findSizeGuideTrigger() || document.querySelector('[class*="size" i], [data-testid*="size" i]'));
+    return Boolean(price && hasSize);
+  }
+
+  function syncPageTrigger() {
+    if (!pageTriggerEnabled || pageTriggerDismissed || !isRuntimeAlive()) {
+      removePageTrigger();
+      return;
+    }
+    if (!isLikelyProductPage()) {
+      removePageTrigger();
+      return;
+    }
+    if (document.getElementById(PAGE_TRIGGER_HOST_ID)) return;
+
+    const host = document.createElement("div");
+    host.id = PAGE_TRIGGER_HOST_ID;
+    host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483640;";
+    const shadow = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent =
+      ".wrap{display:inline-flex;align-items:center;background:#fbf9f4;color:#1a1917;border:1px solid #d3cbbd;box-shadow:0 4px 16px rgba(26,25,23,.12);font:500 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;}"
+      + "button{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;height:30px;}"
+      + ".open{padding:0 11px;letter-spacing:.02em;}.open:hover{background:#ede8de;}"
+      + ".close{width:24px;border-left:1px solid #ddd6c9;color:#726c62;}.close:hover{color:#1a1917;background:#ede8de;}";
+    const wrap = document.createElement("div");
+    wrap.className = "wrap";
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "open";
+    openBtn.setAttribute("aria-label", "open klozt");
+    openBtn.textContent = "klozt";
+    openBtn.addEventListener("click", (event) => {
+      if (!event.isTrusted || !isRuntimeAlive()) return;
+      chrome.runtime.sendMessage({ action: "trigger_command", command: "scan-page" }).catch(() => {});
+    });
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "close";
+    closeBtn.setAttribute("aria-label", "dismiss");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => {
+      pageTriggerDismissed = true;
+      removePageTrigger();
+    });
+    wrap.append(openBtn, closeBtn);
+    shadow.append(style, wrap);
+    document.documentElement.appendChild(host);
+  }
+
+  let pageTriggerLastHref = window.location.href;
+  let pageTriggerRouteTimer = null;
+  let pageTriggerObserver = null;
+
+  function stopPageTriggerObserver() {
+    if (pageTriggerRouteTimer) {
+      clearTimeout(pageTriggerRouteTimer);
+      pageTriggerRouteTimer = null;
+    }
+    if (pageTriggerObserver) {
+      pageTriggerObserver.disconnect();
+      pageTriggerObserver = null;
+    }
+  }
+
+  function startPageTriggerObserver() {
+    if (pageTriggerObserver || !document.documentElement) return;
+    pageTriggerObserver = new MutationObserver(() => {
+      if (!pageTriggerEnabled || pageTriggerRouteTimer) return;
+      pageTriggerRouteTimer = window.setTimeout(() => {
+        pageTriggerRouteTimer = null;
+        if (window.location.href !== pageTriggerLastHref) {
+          pageTriggerLastHref = window.location.href;
+          pageTriggerDismissed = false;
+        }
+        syncPageTrigger();
+      }, 450);
+    });
+    pageTriggerObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  function applyStoredSettings(raw) {
+    const clean = sanitizeSettings(raw);
+    activeCommands = clean.commands;
+    pageTriggerEnabled = Boolean(clean.pageTrigger);
+    if (pageTriggerEnabled) {
+      startPageTriggerObserver();
+    } else {
+      stopPageTriggerObserver();
+    }
+    syncPageTrigger();
+  }
+
+  window.addEventListener("popstate", () => {
+    if (!pageTriggerEnabled) return;
+    pageTriggerLastHref = window.location.href;
+    pageTriggerDismissed = false;
+    window.setTimeout(syncPageTrigger, 350);
+  });
 
   function syncCommandsFromStorage() {
     try {
@@ -1942,7 +2088,7 @@ function initKloztContent() {
         chrome.storage.local.get([SETTINGS_STORAGE_KEY], (result) => {
           if (chrome.runtime?.lastError) return;
           if (result?.[SETTINGS_STORAGE_KEY]) {
-            activeCommands = sanitizeSettings(result[SETTINGS_STORAGE_KEY]).commands;
+            applyStoredSettings(result[SETTINGS_STORAGE_KEY]);
           }
         });
       }
@@ -1956,7 +2102,7 @@ function initKloztContent() {
   if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local" || !changes[SETTINGS_STORAGE_KEY]?.newValue) return;
-      activeCommands = sanitizeSettings(changes[SETTINGS_STORAGE_KEY].newValue).commands;
+      applyStoredSettings(changes[SETTINGS_STORAGE_KEY].newValue);
     });
   }
 
@@ -1970,7 +2116,7 @@ function initKloztContent() {
   }
 
   window.addEventListener("keydown", (event) => {
-    if (!isRuntimeAlive()) return;
+    if (!event.isTrusted || !isRuntimeAlive()) return;
     if (isEditableTarget(document.activeElement)) return;
     if (matchesShortcutEvent(event, activeCommands.scanPage)) {
       event.preventDefault();
@@ -1982,6 +2128,7 @@ function initKloztContent() {
   }, true);
 
   function onHighlightKeyDown(event) {
+    if (!event.isTrusted) return;
     if (!isRuntimeAlive()) {
       clearHighlights();
       return;
@@ -1994,7 +2141,7 @@ function initKloztContent() {
       return;
     }
 
-    if (activeSizeMatch && matchesShortcutEvent(event, activeCommands.confirmSize)) {
+    if (activeSizeMatch && activeCommands.confirmSize && matchesShortcutEvent(event, activeCommands.confirmSize)) {
       if (isEditableTarget(document.activeElement)) return;
 
       event.preventDefault();
@@ -2288,7 +2435,7 @@ function initKloztContent() {
       position: "fixed",
       inset: "0",
       zIndex: "2147483647",
-      background: isGarmentPick ? "rgba(24, 22, 19, 0.22)" : "rgba(24, 22, 19, 0.34)",
+      background: isGarmentPick ? "rgba(26, 25, 23, 0.16)" : "rgba(26, 25, 23, 0.26)",
       cursor: "crosshair",
       userSelect: "none",
       WebkitUserSelect: "none",
@@ -2307,16 +2454,16 @@ function initKloztContent() {
       alignItems: "center",
       gap: "10px",
       padding: "6px 12px",
-      background: "#f7f4ec",
-      color: "#181613",
-      border: "1px solid #181613",
+      background: "#fbf9f4",
+      color: "#1a1917",
+      border: "1px solid #1a1917",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: "11.5px",
       letterSpacing: "0.02em",
       textTransform: "lowercase",
       pointerEvents: "auto",
       zIndex: "2147483647",
-      boxShadow: "0 8px 24px rgba(24, 22, 19, 0.22)",
+      boxShadow: "0 8px 24px rgba(26, 25, 23, 0.15)",
     });
 
     const hintLabel = document.createElement("span");
@@ -2329,7 +2476,7 @@ function initKloztContent() {
     Object.assign(hintClose.style, {
       border: "none",
       background: "transparent",
-      color: "#181613",
+      color: "#1a1917",
       fontFamily: "inherit",
       fontSize: "15px",
       lineHeight: "1",
@@ -2352,9 +2499,9 @@ function initKloztContent() {
     Object.assign(snapFrame.style, {
       position: "fixed",
       display: "none",
-      border: "2px dashed #f7f4ec",
-      boxShadow: "0 0 0 2px rgba(24, 22, 19, 0.85)",
-      background: "rgba(247, 244, 236, 0.14)",
+      border: "2px dashed #fbf9f4",
+      boxShadow: "0 0 0 2px rgba(26, 25, 23, 0.8)",
+      background: "rgba(251, 249, 244, 0.16)",
       pointerEvents: "none",
       transition: "left 60ms ease-out, top 60ms ease-out, width 60ms ease-out, height 60ms ease-out",
     });
@@ -2366,9 +2513,9 @@ function initKloztContent() {
       left: "-2px",
       top: "-24px",
       padding: "2px 7px",
-      background: "#f7f4ec",
-      color: "#181613",
-      border: "1px solid #181613",
+      background: "#fbf9f4",
+      color: "#1a1917",
+      border: "1px solid #1a1917",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: "10px",
       textTransform: "lowercase",
@@ -2381,14 +2528,15 @@ function initKloztContent() {
     Object.assign(selectionBox.style, {
       position: "fixed",
       display: "none",
-      border: "2px solid #f7f4ec",
-      boxShadow: "0 0 0 1px #181613",
-      background: "rgba(247, 244, 236, 0.18)",
+      border: "2px solid #fbf9f4",
+      boxShadow: "0 0 0 1px #1a1917",
+      background: "rgba(251, 249, 244, 0.2)",
       pointerEvents: "none",
     });
 
     overlay.append(hint, snapFrame, selectionBox);
-    document.documentElement.appendChild(overlay);
+    ensureOverlayHost();
+    overlayShadow.appendChild(overlay);
     try {
       overlay.focus({ preventScroll: true });
     } catch {
@@ -2473,7 +2621,7 @@ function initKloztContent() {
     };
 
     const onMouseDown = (event) => {
-      if (event.button !== 0) return;
+      if (!event.isTrusted || event.button !== 0) return;
       event.preventDefault();
       dragging = true;
       startX = event.clientX;
@@ -2590,6 +2738,7 @@ function initKloztContent() {
     };
 
     const onKeyDown = (event) => {
+      if (!event.isTrusted) return;
       if (!isRuntimeAlive()) {
         cancelAreaSelection(false, "invalidated", mode);
         return;
@@ -2630,31 +2779,24 @@ function initKloztContent() {
 
   const PRICE_TEXT_RE = /(?:[€$£]\s*\d[\d.,\s]*|\d[\d.,\s]*\s*(?:€|\$|£|eur|usd|gbp))/i;
 
-  function extractSearchListings(storeHint = "", limit = 8) {
-    const hostname = (window.location.hostname || "").toLowerCase();
-    const store = storeHint || (hostname.includes("goat")
-      ? "goat"
-      : hostname.includes("stockx")
-        ? "stockx"
-        : hostname.includes("zara")
-          ? "zara"
-          : hostname.includes("vinted")
-            ? "vinted"
-            : hostname.replace(/^www\./, "").split(".")[0] || "store");
+  function readFirstText(root, selectors, maxLen = 120) {
+    for (const selector of selectors) {
+      let el = null;
+      try {
+        el = root.querySelector(selector);
+      } catch {
+        el = null;
+      }
+      const text = cleanText(el?.innerText || el?.textContent || "", maxLen);
+      if (text) return text;
+    }
+    return "";
+  }
 
-    const cardSelectors = [
-      '[data-qa="grid_cell_product"]',
-      '[data-testid="grid-cell"]',
-      'li.product-grid-product',
-      '[data-testid="ProductTile"]',
-      '[data-testid="product-tile"]',
-      '[data-testid="grid-item"]',
-      ".feed-grid__item",
-      'article[class*="product" i]',
-      'li[class*="product" i]',
-      'div[class*="product-card" i]',
-      "a[href]",
-    ];
+  function extractSearchListings(storeHint = "", limit = 8) {
+    const store = storeHint || detectStoreFromHost(window.location.hostname);
+    const extractor = getStoreExtractor(store);
+    const cardSelectors = extractor.cards;
 
     const seenUrls = new Set();
     const results = [];
@@ -2677,21 +2819,21 @@ function initKloztContent() {
       const imageUrl = extractImageFromElement(img);
       if (!imageUrl) return;
 
-      const headingEl = card.querySelector(
-        'h2, h3, h4, [data-testid*="title" i], [data-testid*="name" i], [class*="name" i], [class*="title" i]',
-      );
       const rawTitle =
-        cleanText(headingEl?.innerText || headingEl?.textContent || "", 120)
+        readFirstText(card, extractor.title, 120)
         || cleanText(img.alt || link.getAttribute("title") || link.getAttribute("aria-label") || "", 120);
       if (!rawTitle || rawTitle.length < 3) return;
 
-      const priceEl = card.querySelector(
-        '[data-testid*="price" i], [class*="price" i], [class*="amount" i], .money-amount__main',
-      );
-      const cardText = String(priceEl?.innerText || priceEl?.textContent || card.innerText || "");
-      const priceMatch = PRICE_TEXT_RE.exec(cardText);
+      const cardText = String(card.innerText || card.textContent || "");
+      const priceSource = readFirstText(card, extractor.price, 80) || cardText;
+      const priceMatch = PRICE_TEXT_RE.exec(priceSource);
       const priceText = priceMatch ? priceMatch[0].replace(/\s+/g, " ").trim() : "";
       const parsedPrice = parsePrice(priceText);
+
+      const sizeLabel = parseSizeLabel(readFirstText(card, extractor.size, 60)) || parseSizeLabel(cardText);
+      const condition = parseCondition(readFirstText(card, extractor.condition, 80))
+        || parseCondition(cardText)
+        || extractor.defaultCondition;
 
       seenUrls.add(dedupeKey);
       results.push({
@@ -2702,6 +2844,8 @@ function initKloztContent() {
         priceText,
         priceValue: parsedPrice?.amount ?? null,
         currency: parsedPrice?.currency ?? null,
+        sizeLabel,
+        condition,
       });
     };
 
@@ -2717,6 +2861,115 @@ function initKloztContent() {
     }
 
     return results;
+  }
+
+  function detectCurrentPageGate(itemCount) {
+    const hasCaptchaFrame = Boolean(
+      document.querySelector(
+        'iframe[src*="captcha" i], iframe[src*="challenges.cloudflare.com" i], iframe[title*="challenge" i], #px-captcha, .g-recaptcha, .h-captcha, [data-sitekey]',
+      ),
+    );
+    return detectPageGate({
+      url: window.location.href,
+      title: document.title || "",
+      text: document.body?.innerText || "",
+      hasPasswordField: Boolean(document.querySelector('input[type="password"]')),
+      hasCaptchaFrame,
+      itemCount,
+    });
+  }
+
+  function waitForSearchListings(storeHint = "", limit = 8, maxWaitMs = 4500) {
+    const targetQuick = Math.min(limit, 6);
+    const attempt = () => {
+      const items = extractSearchListings(storeHint, limit);
+      const gate = detectCurrentPageGate(items.length);
+      return { items, gate };
+    };
+
+    const initial = attempt();
+    if (
+      initial.gate
+      || maxWaitMs <= 0
+      || initial.items.length >= targetQuick
+      || (initial.items.length >= 2 && document.readyState === "complete")
+    ) {
+      return Promise.resolve(initial);
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let throttleTimer = null;
+      let settleTimer = null;
+
+      const finish = (payload) => {
+        if (settled) return;
+        settled = true;
+        if (throttleTimer) clearTimeout(throttleTimer);
+        if (settleTimer) clearTimeout(settleTimer);
+        clearTimeout(hardTimer);
+        observer.disconnect();
+        resolve(payload);
+      };
+
+      const check = () => {
+        if (settled) return;
+        const current = attempt();
+        if (current.gate || current.items.length >= targetQuick) {
+          finish(current);
+          return;
+        }
+        // If we already have >= 2 items while the grid is still hydrating,
+        // wait at most 180ms for remaining cards then return immediately.
+        if (current.items.length >= 2 && !settleTimer) {
+          settleTimer = window.setTimeout(() => {
+            finish(attempt());
+          }, 180);
+        }
+      };
+
+      if (initial.items.length >= 2) {
+        settleTimer = window.setTimeout(() => finish(attempt()), 180);
+      }
+
+      const observer = new MutationObserver(() => {
+        if (throttleTimer || settled) return;
+        throttleTimer = window.setTimeout(() => {
+          throttleTimer = null;
+          check();
+        }, 140);
+      });
+
+      if (document.documentElement) {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+
+      const hardTimer = window.setTimeout(() => {
+        finish(attempt());
+      }, maxWaitMs);
+    });
+  }
+
+  // reads the current product offer price from meta tags, microdata, or JSON-LD offers.
+  function extractProductPrice() {
+    const metaAmount = document.querySelector('meta[property="product:price:amount"], meta[property="og:price:amount"], meta[itemprop="price"]');
+    const metaCurrency = document.querySelector('meta[property="product:price:currency"], meta[property="og:price:currency"], meta[itemprop="priceCurrency"]');
+    const amount = Number.parseFloat(String(metaAmount?.getAttribute("content") || "").replace(",", "."));
+    if (Number.isFinite(amount) && amount > 0) {
+      return { amount, currency: normalizeCurrency(metaCurrency?.getAttribute("content"), "eur") };
+    }
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(script.textContent || "");
+      } catch {
+        continue;
+      }
+      const offer = extractOfferPrice(parsed);
+      if (offer) return offer;
+    }
+    const visible = document.querySelector('[itemprop="price"], [data-testid*="price" i], [class*="product-price" i], [class*="ProductPrice" i]');
+    return parsePrice(cleanText(visible?.getAttribute?.("content") || visible?.innerText || "", 40));
   }
 
   // -------------------------------------------------------------------------
@@ -2735,9 +2988,19 @@ function initKloztContent() {
           .catch(() => sendResponse(extractProductInfoSync()));
         return true;
 
-      case "EXTRACT_SEARCH_RESULTS":
-        sendResponse({ ok: true, items: extractSearchListings(message.store, message.limit || 8) });
+      case "EXTRACT_SEARCH_RESULTS": {
+        const limit = message.limit || 8;
+        const waitMs = typeof message.waitMs === "number" && message.waitMs > 0 ? Math.min(message.waitMs, 8000) : 0;
+        if (waitMs > 0) {
+          waitForSearchListings(message.store, limit, waitMs)
+            .then(({ items, gate }) => sendResponse({ ok: true, items, gate }))
+            .catch(() => sendResponse({ ok: true, items: [], gate: null }));
+          return true;
+        }
+        const items = extractSearchListings(message.store, limit);
+        sendResponse({ ok: true, items, gate: detectCurrentPageGate(items.length) });
         return false;
+      }
 
       case "start_crop":
         startAreaSelection(message.mode || "size_guide");
@@ -2786,5 +3049,7 @@ function initKloztContent() {
   window.addEventListener("pagehide", () => {
     clearHighlights();
     cancelAreaSelection(false);
+    stopPageTriggerObserver();
+    removePageTrigger();
   });
 }

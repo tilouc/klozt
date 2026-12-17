@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ArrowCounterClockwise, DownloadSimple, Pause, Play } from "@phosphor-icons/react";
+import { t } from "../lib/settings.js";
+import { safePublicHttpsUrl } from "../lib/url-safety.js";
 
 function disposeObjectTree(root) {
   if (!root) return;
@@ -20,7 +22,8 @@ function disposeObjectTree(root) {
   });
 }
 
-export function Viewer3D({ glbUrl, cached = false }) {
+export function Viewer3D({ glbUrl, cached = false, language = "en" }) {
+  const safeGlbUrl = safePublicHttpsUrl(glbUrl);
   const mountRef = useRef(null);
   const controlsRef = useRef(null);
   const cameraRef = useRef(null);
@@ -39,6 +42,11 @@ export function Viewer3D({ glbUrl, cached = false }) {
   useEffect(() => {
     const container = mountRef.current;
     if (!container || !glbUrl) return undefined;
+    if (!safeGlbUrl) {
+      setError(t(language, "klozt.meshError"));
+      setLoading(false);
+      return undefined;
+    }
 
     let disposed = false;
     let rafId = null;
@@ -51,7 +59,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
     const height = Math.max(container.clientHeight || 360, 180);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#E7E1D4");
+    scene.background = new THREE.Color("#F3EFE6");
 
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.05, 100);
     camera.position.set(0, 0.35, 3.1);
@@ -61,7 +69,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
     } catch {
-      setError("webgl is unavailable in this browser.");
+      setError(t(language, "klozt.webglError"));
       setLoading(false);
       return undefined;
     }
@@ -73,29 +81,29 @@ export function Viewer3D({ glbUrl, cached = false }) {
     renderer.toneMappingExposure = 1.08;
     container.replaceChildren(renderer.domElement);
 
-    // bright archival gallery 3-point lighting matching klozt's rag-paper palette
-    const hemi = new THREE.HemisphereLight("#ffffff", "#cfc7b7", 1.35);
+    // warm off-white archival gallery 3-point lighting matching klozt's crumpled beige-white paper palette
+    const hemi = new THREE.HemisphereLight("#fffdf8", "#e1dbd0", 1.45);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight("#fffef9", 1.65);
+    const keyLight = new THREE.DirectionalLight("#fffdf8", 1.7);
     keyLight.position.set(2.5, 4.0, 3.2);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight("#f7f4ec", 0.75);
+    const fillLight = new THREE.DirectionalLight("#fbf9f4", 0.85);
     fillLight.position.set(-2.8, 1.5, 2.0);
     scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight("#c7bfae", 0.85);
+    const rimLight = new THREE.DirectionalLight("#dfd8cc", 0.9);
     rimLight.position.set(0, 2.2, -3.5);
     scene.add(rimLight);
 
     // subtle graphite archival turntable ring
     const ringGeo = new THREE.RingGeometry(0.72, 0.74, 64);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: "#8E8575",
+      color: "#9F988C",
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.55,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
@@ -117,7 +125,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
     const loader = new GLTFLoader();
     loader.setCrossOrigin("anonymous");
     loader.load(
-      glbUrl,
+      safeGlbUrl,
       (gltf) => {
         if (disposed) {
           disposeObjectTree(gltf.scene);
@@ -143,7 +151,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
       undefined,
       (loadError) => {
         if (disposed) return;
-        setError(loadError?.message || "could not load 3d glb mesh.");
+        setError(loadError?.message || t(language, "klozt.meshError"));
         setLoading(false);
       },
     );
@@ -178,7 +186,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [glbUrl]);
+  }, [glbUrl, language, safeGlbUrl]);
 
   const handleResetView = () => {
     if (!cameraRef.current || !controlsRef.current) return;
@@ -199,7 +207,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
           <div className="w-16 h-1 bg-surface overflow-hidden">
             <div className="h-full w-1/2 bg-primary animate-pulse" />
           </div>
-          <span className="font-mono text-[11px] text-muted">loading 3d mesh...</span>
+          <span className="font-mono text-[11px] text-muted">{t(language, "klozt.loading3d")}</span>
         </div>
       )}
 
@@ -219,7 +227,7 @@ export function Viewer3D({ glbUrl, cached = false }) {
             </span>
             {cached && (
               <span className="font-mono rounded-sm bg-surface-subtle/90 border border-border px-2 py-0.5 text-[10px] text-muted">
-                cached
+                {t(language, "scan.cached")}
               </span>
             )}
           </div>
@@ -241,20 +249,22 @@ export function Viewer3D({ glbUrl, cached = false }) {
             >
               <ArrowCounterClockwise size={11} aria-hidden="true" />
             </button>
-            <a
-              href={glbUrl}
-              download="klozt-look-3d.glb"
-              target="_blank"
-              rel="noreferrer"
-              title="download .glb"
-              className="inline-flex items-center justify-center h-6 w-6 rounded-sm bg-surface-subtle/90 border border-border text-foreground hover:border-foreground"
-            >
-              <DownloadSimple size={11} aria-hidden="true" />
-            </a>
+            {safeGlbUrl && (
+              <a
+                href={safeGlbUrl}
+                download="klozt-look-3d.glb"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="download .glb"
+                className="inline-flex items-center justify-center h-6 w-6 rounded-sm bg-surface-subtle/90 border border-border text-foreground hover:border-foreground"
+              >
+                <DownloadSimple size={11} aria-hidden="true" />
+              </a>
+            )}
           </div>
 
-          <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 font-mono text-[9.5px] text-muted/85 bg-surface-subtle/75 px-2 py-0.5 rounded-sm">
-            drag to rotate · scroll to zoom
+          <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 font-mono text-[9.5px] text-muted/85 bg-surface-subtle/75 px-2 py-0.5 rounded-sm whitespace-nowrap">
+            {t(language, "klozt.dragRotate")}
           </span>
         </>
       )}

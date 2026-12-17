@@ -1,5 +1,15 @@
-// User settings, keyboard shortcut normalization/matching, and lightweight EN/FR i18n.
+// User settings, keyboard shortcut normalization/matching, and 9-language i18n re-exports.
 // Pure helpers stay DOM- and chrome-free so every rule is unit-tested directly.
+
+import {
+  LANGUAGES,
+  languagePromptName,
+  t,
+  TRANSLATIONS,
+  VALID_LANGUAGES,
+} from "./i18n.js";
+
+export { LANGUAGES, languagePromptName, t, TRANSLATIONS, VALID_LANGUAGES };
 
 export const SETTINGS_STORAGE_KEY = "klozt:settings";
 
@@ -13,10 +23,10 @@ export const DEFAULT_SETTINGS = {
   currency: "eur",
   sizeSystem: "eu",
   autoScan: false,
+  pageTrigger: false,
   commands: { ...DEFAULT_COMMANDS },
 };
 
-export const VALID_LANGUAGES = new Set(["en", "fr"]);
 export const VALID_CURRENCIES = new Set(["eur", "usd", "gbp"]);
 export const VALID_SIZE_SYSTEMS = new Set(["eu", "us", "uk"]);
 
@@ -162,6 +172,7 @@ export function sanitizeSettings(raw) {
     currency: VALID_CURRENCIES.has(src.currency) ? src.currency : DEFAULT_SETTINGS.currency,
     sizeSystem: VALID_SIZE_SYSTEMS.has(src.sizeSystem) ? src.sizeSystem : DEFAULT_SETTINGS.sizeSystem,
     autoScan: typeof src.autoScan === "boolean" ? src.autoScan : DEFAULT_SETTINGS.autoScan,
+    pageTrigger: typeof src.pageTrigger === "boolean" ? src.pageTrigger : DEFAULT_SETTINGS.pageTrigger,
     commands: {
       scanPage: normalizeShortcutString(rawCmds.scanPage, DEFAULT_COMMANDS.scanPage),
       pickGarment: normalizeShortcutString(rawCmds.pickGarment, DEFAULT_COMMANDS.pickGarment),
@@ -201,186 +212,4 @@ export function persistSettings(nextSettings) {
     // ignore extension storage errors
   }
   return clean;
-}
-
-export const TRANSLATIONS = {
-  en: {
-    "nav.scan": "scan",
-    "nav.klozt": "klozt",
-    "nav.search": "search",
-    "nav.vault": "vault",
-    "nav.profile": "profile",
-    "nav.settings": "settings",
-
-    "scan.scan": "scan",
-    "scan.scanning": "scanning",
-    "scan.pick": "pick",
-    "scan.cancel": "cancel",
-    "scan.autoScan": "auto-scan",
-    "scan.reset": "reset",
-    "scan.empty": "open a product page, then scan or pick.",
-    "scan.pickHint": "click photo or drag · esc",
-    "scan.sizing": "sizing",
-    "scan.sizeChart": "size chart",
-    "scan.pointGuide": "point guide",
-    "scan.cached": "cached",
-    "scan.tryOn": "try-on",
-    "scan.generatingTryOn": "generating...",
-    "scan.addAvatarInProfile": "add avatar",
-    "scan.saveToVault": "add to wardrobe",
-    "scan.saving": "adding...",
-    "scan.saved": "in wardrobe",
-    "scan.select": "select",
-    "scan.selected": "selected",
-    "scan.clear": "clear",
-    "scan.view": "view →",
-    "scan.stylistPick": "pick",
-    "scan.stylistPicks": "picks",
-
-    "klozt.empty": "add your avatar in settings.",
-    "klozt.openProfile": "settings",
-    "klozt.pick": "pick",
-    "klozt.cancel": "cancel",
-    "klozt.undo": "undo",
-    "klozt.reset": "reset",
-    "klozt.askStylist": "ask stylist...",
-    "klozt.listening": "listening...",
-
-    "search.placeholder": "chrome hearts long sleeve under 450",
-    "search.max": "max",
-    "search.search": "search",
-    "search.stop": "stop",
-    "search.addStorePlaceholder": "e.g. vinted.com",
-    "search.add": "add",
-    "search.tryOn": "try on",
-
-    "vault.empty": "no pieces yet.",
-    "vault.scanPiece": "scan",
-    "vault.all": "all",
-    "vault.saved": "saved",
-    "vault.picks": "picks",
-
-    "profile.height": "height (cm)",
-    "profile.weight": "weight (kg)",
-    "profile.shoe": "shoe",
-    "profile.avatarPhoto": "avatar",
-    "profile.avatarHint": "front-facing, full body.",
-    "profile.uploadPhoto": "upload",
-    "profile.replacePhoto": "replace",
-    "profile.clear": "clear",
-    "profile.saveProfile": "save",
-    "profile.saving": "saving...",
-    "profile.synced": "saved.",
-    "profile.photoLoaded": "photo ready — save.",
-
-    "settings.language": "language",
-    "settings.currency": "currency",
-    "settings.sizeSystem": "sizes",
-    "settings.behavior": "scanner",
-    "settings.commands": "commands",
-    "settings.cmdScanPage": "scan",
-    "settings.cmdPickGarment": "pick",
-    "settings.pressKeys": "press keys...",
-    "settings.modifierHint": "alt/ctrl + key · esc cancel · ⌫ off",
-    "settings.singleKeyHint": "any key · esc cancel · ⌫ off",
-    "settings.chromeShortcuts": "chrome shortcuts →",
-    "settings.resetCommands": "reset",
-    "settings.cache": "cache",
-    "settings.clearCache": "clear cache",
-    "settings.cacheCleared": "cleared.",
-    "settings.cacheEmpty": "already empty.",
-    "settings.off": "off",
-  },
-  fr: {
-    "nav.scan": "scan",
-    "nav.klozt": "klozt",
-    "nav.search": "chercher",
-    "nav.vault": "coffre",
-    "nav.profile": "profil",
-    "nav.settings": "réglages",
-
-    "scan.scan": "scanner",
-    "scan.scanning": "analyse...",
-    "scan.pick": "choisir",
-    "scan.cancel": "annuler",
-    "scan.autoScan": "scan auto",
-    "scan.reset": "effacer",
-    "scan.empty": "ouvre une fiche produit, puis scanne ou choisis.",
-    "scan.pickHint": "clique photo ou cadre · échap",
-    "scan.sizing": "taille",
-    "scan.sizeChart": "tailles",
-    "scan.pointGuide": "voir le guide",
-    "scan.cached": "en cache",
-    "scan.tryOn": "essayage",
-    "scan.generatingTryOn": "génération...",
-    "scan.addAvatarInProfile": "ajouter avatar",
-    "scan.saveToVault": "ajouter à la garde-robe",
-    "scan.saving": "ajout...",
-    "scan.saved": "ajouté",
-    "scan.select": "choisir",
-    "scan.selected": "sélectionné",
-    "scan.clear": "effacer",
-    "scan.view": "voir →",
-    "scan.stylistPick": "sélection",
-    "scan.stylistPicks": "sélections",
-
-    "klozt.empty": "ajoute ton avatar dans réglages.",
-    "klozt.openProfile": "réglages",
-    "klozt.pick": "choisir",
-    "klozt.cancel": "annuler",
-    "klozt.undo": "retour",
-    "klozt.reset": "effacer",
-    "klozt.askStylist": "demander...",
-    "klozt.listening": "écoute...",
-
-    "search.placeholder": "chrome hearts long sleeve sous 450",
-    "search.max": "max",
-    "search.search": "chercher",
-    "search.stop": "stop",
-    "search.addStorePlaceholder": "ex. vinted.com",
-    "search.add": "ajouter",
-    "search.tryOn": "essayer",
-
-    "vault.empty": "aucun article.",
-    "vault.scanPiece": "scanner",
-    "vault.all": "tout",
-    "vault.saved": "enregistrés",
-    "vault.picks": "sélections",
-
-    "profile.height": "taille (cm)",
-    "profile.weight": "poids (kg)",
-    "profile.shoe": "pointure",
-    "profile.avatarPhoto": "avatar",
-    "profile.avatarHint": "de face, corps entier.",
-    "profile.uploadPhoto": "importer",
-    "profile.replacePhoto": "remplacer",
-    "profile.clear": "effacer",
-    "profile.saveProfile": "enregistrer",
-    "profile.saving": "enregistrement...",
-    "profile.synced": "enregistré.",
-    "profile.photoLoaded": "photo prête — enregistrer.",
-
-    "settings.language": "langue",
-    "settings.currency": "devise",
-    "settings.sizeSystem": "tailles",
-    "settings.behavior": "scanner",
-    "settings.commands": "commandes",
-    "settings.cmdScanPage": "scanner",
-    "settings.cmdPickGarment": "choisir",
-    "settings.pressKeys": "touches...",
-    "settings.modifierHint": "alt/ctrl + touche · échap · ⌫ off",
-    "settings.singleKeyHint": "une touche · échap · ⌫ off",
-    "settings.chromeShortcuts": "raccourcis chrome →",
-    "settings.resetCommands": "réinitialiser",
-    "settings.cache": "cache",
-    "settings.clearCache": "vider le cache",
-    "settings.cacheCleared": "vidé.",
-    "settings.cacheEmpty": "déjà vide.",
-    "settings.off": "off",
-  },
-};
-
-export function t(language, key) {
-  const dict = TRANSLATIONS[language] || TRANSLATIONS.en;
-  return dict[key] ?? TRANSLATIONS.en[key] ?? key;
 }

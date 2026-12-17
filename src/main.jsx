@@ -1,3 +1,6 @@
+import "@fontsource-variable/familjen-grotesk";
+import "@fontsource-variable/familjen-grotesk/wght-italic.css";
+import "@fontsource-variable/chivo-mono";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.jsx";

@@ -33,6 +33,25 @@ async function unwrapInvokeError(error, fallback) {
   return (error?.message || fallback).toLowerCase();
 }
 
+export async function getProxyWorkerConfig() {
+  const baseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || "";
+  const anonKey =
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+    || import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+    || "";
+  if (!baseUrl || !anonKey) return null;
+  let accessToken = "";
+  if (supabase) {
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+    accessToken = data?.session?.access_token || "";
+  }
+  return {
+    proxyUrl: `${baseUrl.replace(/\/+$/, "")}/functions/v1/${PROXY_FUNCTION}`,
+    anonKey,
+    accessToken,
+  };
+}
+
 export async function invokeKloztProxy(action, payload) {
   if (!supabase) {
     throw new Error("supabase is not configured. add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to .env.");
